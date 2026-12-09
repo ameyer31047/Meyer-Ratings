@@ -1914,13 +1914,13 @@ const BKUI = (() => {
   const injDays = () => { const ts = gameTimes(); return ts.map(dayStr); };
   function injTag(j, days) { const g = det.M.g, d = (days || injDays())[j]; if (!d) return ''; const nm = i => i >= 0 ? teams[i].name : null, hit = INJ.filter(x => (x.team === nm(g.h[j]) || x.team === nm(g.v[j])) && d >= x.from && (!x.to || d <= x.to));
     return hit.length ? ` <span class="injt" title="${esc(hit.map(x => `${x.team} -${x.pts}${x.note ? ': ' + x.note : ''}`).join('; '))}">Inj ${hit.map(x => `${esc(x.team)} -${x.pts}`).join(', ')}</span>` : ''; }
-  // Players missing from box scores (same as football's finder): regulars (3+ games, 10+ min/g) with a stretch of the team's box scores they weren't in (absent or DNP).
+  // Players missing from box scores (same as football's finder): regulars (3+ games, 20+ min/g and 10+ pts/g) with a stretch of the team's box scores they weren't in (absent or DNP).
   // A current stretch (still out in the latest game) runs through today; an earlier stretch he has come back from runs from the first to the last game missed.
   // Results go to a pending list (INJPB) for approval; an approved entry that ended before he came back gets an "Extends" suggestion.
   let INJPB = (() => { const x = LS.get('cbb26_injp'); return Array.isArray(x) ? x : []; })();
   function findMissingB() { const out = []; try { const g = det.M.g, byT = new Map(), today = todayStr(); for (const q in PBX.done) { const d = (gameDate.get(+q) || {}).d; if (!d) continue; for (const i of [g.h[+q], g.v[+q]]) if (i != null && i >= 0) { if (!byT.has(i)) byT.set(i, new Set()); byT.get(i).add(d); } }
       const R = bbRatings(), rej = new Set(LS.get('cbb26_injrej') || []);
-      for (const r of plRows()) { if (r.gp < 3 || !(r.pg[0] >= 10)) continue; const p = PBX.p[r.a]; if (!p || !p.ds || !p.ds.length) continue; const tm = teams[r.ti].name, mine = new Set(p.ds), first = p.ds.reduce((a, b) => a < b ? a : b);
+      for (const r of plRows()) { if (r.gp < 3 || !(r.pg[0] >= 20) || !(r.pg[1] >= 10)) continue; // injury report threshold: 20+ min/g and 10+ pts/g const p = PBX.p[r.a]; if (!p || !p.ds || !p.ds.length) continue; const tm = teams[r.ti].name, mine = new Set(p.ds), first = p.ds.reduce((a, b) => a < b ? a : b);
         const G = [...(byT.get(r.ti) || [])].filter(d => d >= first).sort().map(d => ({ d, in: mine.has(d) })); if (G.length < 3) continue;
         const v = (R.get(r) || {}).v || 70, pts = warPtsB(r.a) || Math.max(0.5, Math.round((r.pg[0] / 40) * Math.max(0, v - 55) / 5 * 2) / 2), stat = `${r.gp} GP · ${r.pg[0].toFixed(1)} min · ${r.pg[1].toFixed(1)} pts · ${r.gs || 0} starts · overall ${v}`;
         for (let q = 0; q < G.length; q++) { if (G[q].in) continue; let e = q; while (e + 1 < G.length && !G[e + 1].in) e++; const n_ = e - q + 1, cur = e === G.length - 1, from = G[q].d, last = G[e].d, to = cur ? (today > last ? today : last) : last, key = tm + '|' + r.a + '|' + from; q = e;
@@ -2003,12 +2003,18 @@ onmessage = e => { const { data, variants } = e.data, games = data.games, times 
   const fbtSrc = () => `${$('engine-src').textContent}
 onmessage = e => { const { data, vs, ks } = e.data, games = data.games, times = data.times, m = games.length, done = j => games[j][2] != null && games[j][4] != null && games[j][2] !== '' && games[j][4] !== '';
   const dayOf = t => { const d = new Date(t); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }, byDay = new Map();
-  for (const [j, v] of vs) { if (!done(j) || times[j] == null || ![10, 11].includes(new Date(times[j]).getMonth())) continue; const k = dayOf(times[j]); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push([j, v]); }
+  // every graded game (Vegas spread or not; null when there's none), all months so far
+  const vm = new Map(vs); for (let j = 0; j < m; j++) { if (!done(j) || times[j] == null) continue; const k = dayOf(times[j]); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push([j, vm.has(j) ? vm.get(j) : null]); }
   const days = [...byDay.keys()].sort((a, b) => a - b), out = []; let step = 0;
   for (const d of days) { const list = byDay.get(d), t0 = Math.min(...list.map(([j]) => times[j])), st = new Date(t0); st.setHours(0, 0, 0, 0); const cut = st.getTime();
     const gw = games.map((x, j) => times[j] != null && times[j] < cut && done(j) ? x : [x[0], x[1], null, x[3], null, 0]), M = Engine.prepare(Object.assign({}, data, { games: gw, params: Object.assign({}, data.params, { stretchA: 0 }) })), S = Engine.build(M);
     const gp = new Float64Array(M.n); for (let q = 0; q < M.g.n; q++) if (!isNaN(M.g.vs[q]) && !isNaN(M.g.hs[q])) { if (M.g.v[q] >= 0) gp[M.g.v[q]]++; if (M.g.h[q] >= 0) gp[M.g.h[q]]++; }
-    for (const [j, v] of list) if (!isNaN(S.sp[j])) out.push([+games[j][4] - +games[j][2], v, S.sp[j], (gp[M.g.h[j]] + gp[M.g.v[j]]) / 2, new Date(times[j]).getMonth()]);
+    // side-by-side spreads (home spread, negative = home favored): [5] offense x defense on the same ratings: adds (oh*dv - ov*dh)/AK, where o/d = Adj O / Adj D minus the average,
+    // so a good offense against a bad defense grows faster than the sum; [6] tempo model only: possessions x (OEh*DEv - OEv*DEh)/E0, plus home court, injuries and travel
+    const X = S.X, AK = S.AK, adj = (h, v, q) => (M.g.neu[q] ? 0 : S.hfaOf(h)) - (M.g.inj ? M.g.inj[q] : 0) + (M.g.trav ? M.g.trav[q] : 0);
+    for (const [j, v] of list) if (!isNaN(S.sp[j])) { const h = M.g.h[j], a = M.g.v[j], oh = S.adjO[h] - AK, dh = S.adjD[h] - AK, oa = S.adjO[a] - AK, da = S.adjD[a] - AK;
+      const mult = S.sp[j] - (oh * da - oa * dh) / AK * S.paceOf(h, a), eff = -(X.T[h] * X.T[a] / X.T0 * (X.OE[h] * X.DE[a] - X.OE[a] * X.DE[h]) / X.E0 + adj(h, a, j));
+      out.push([+games[j][4] - +games[j][2], v, S.sp[j], (gp[h] + gp[a]) / 2, new Date(times[j]).getMonth(), mult, eff]); }
     postMessage({ prog: ++step + ' of ' + days.length + ' days' }); }
   postMessage({ rows: out, days: days.length }); };`;
   const progS = (m, a, T, g) => m * (1 + a * (T ? Math.max(0, 1 - g / T) : 1) * Math.min(Math.abs(m), 40) / 20);
@@ -2021,9 +2027,9 @@ onmessage = e => { const { data, vs, ks } = e.data, games = data.games, times = 
     const n = R.length; return { n, fc, dc, pu, dp, dw, dl, fw, fl, nw, nl, mae: n ? ae / n : NaN, vmae: n ? av / n : NaN, bVM: sMM ? sVM / sMM : NaN, bAM: sMM ? sAM / sMM : NaN, bAV: sVV ? sAV / sVV : NaN }; }
   function runFbt() {
     if (fbtRun) return; const vs = []; vegas.forEach((x, j) => { if (x && x.vsp != null && !isNaN(+x.vsp)) vs.push([j, +x.vsp]); });
-    const note = () => $('cbb-fbtnote'); if (!vs.length) { if (note()) note().textContent = 'No Vegas lines loaded yet. Load games from ESPN first.'; return; }
-    fbtRun = true; const url = URL.createObjectURL(new Blob([fbtSrc()], { type: 'text/javascript' })), w = new Worker(url); if (note()) note().textContent = 'Backtesting November and December...';
-    w.onmessage = e => { if (e.data.prog) { if (note()) note().textContent = 'Backtesting: ' + e.data.prog; return; } FBT = { rows: e.data.rows, days: e.data.days, ran: new Date().toISOString() }; LS.set('cbb26_fbt', FBT); fbtRun = false; w.terminate(); URL.revokeObjectURL(url); fbtRender(); };
+    const note = () => $('cbb-fbtnote'); if (!det || !gameDate.size) { if (note()) note().textContent = 'No games loaded yet. Load games from ESPN first.'; return; }
+    fbtRun = true; const url = URL.createObjectURL(new Blob([fbtSrc()], { type: 'text/javascript' })), w = new Worker(url); if (note()) note().textContent = 'Backtesting the season so far...';
+    w.onmessage = e => { if (e.data.prog) { if (note()) note().textContent = 'Backtesting: ' + e.data.prog; return; } FBT = { rows: e.data.rows, days: e.data.days, ran: new Date().toISOString(), v2: 1, v3: 1 }; LS.set('cbb26_fbt', FBT); fbtRun = false; w.terminate(); URL.revokeObjectURL(url); fbtRender(); };
     w.onerror = () => { fbtRun = false; w.terminate(); if (note()) note().textContent = 'Backtest failed.'; }; w.postMessage({ data: dataNow(), vs });
   }
   // ---------- game SD factor backtest: are the win probabilities calibrated? ----------
@@ -2064,6 +2070,40 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
       ${bc.map((x, q) => `<tr><td class="t">${x.b < 99 ? `${x.a}-${x.b}` : `${x.a}+`} pts</td><td class="m">${x.n}</td><td class="m grp">${pcx(x.aw)}</td><td class="m">${pcx(x.pw)}</td><td class="m">${pcx(bb[q].pw)}</td></tr>`).join('')}</tbody></table></div>
       <p class="note">If favorites win more often than predicted, the factor is too high (probabilities too timid); if less often, too low. Early in the season the sample is small: a few hundred games move Brier in the 4th decimal, so treat close factors as equal.</p>`;
   }
+  // By spread size: favorite vs model miss for model spreads 0-8, 8-16, ... 32-40, 40+ (walk-forward rows, model spread before any stretch).
+  // Miss = favorite's actual margin - the model's favorite spread: above 0 = favorites beat the model (spread too short, stretch more), below 0 = dogs beat it.
+  function sizeHtml(all, cur) {
+    const BK = [[0, 8], [8, 16], [16, 24], [24, 32], [32, 40], [40, 999]], f = (x, k = 1) => isNaN(x) ? '-' : (x > 0 ? '+' : x < 0 ? '-' : '') + Math.abs(x).toFixed(k), f0 = (x, k = 1) => isNaN(x) ? '-' : x.toFixed(k);
+    const row = ([a, b]) => { let n = 0, fm = 0, ms = 0, m0 = 0, m1 = 0, a0 = 0, a1 = 0, beat = 0, sAM = 0, sMM = 0, vn = 0, vs = 0, vm = 0, va = 0;
+      for (const r of all) { const [hm, v, m] = r, am = Math.abs(m); if (am < a || am >= b || m === 0) continue; const favH = m < 0, fmg = favH ? hm : -hm, st = Math.abs(progS(m, cur.a, cur.T, r[3]));
+        n++; fm += fmg; ms += am; m0 += fmg - am; m1 += fmg - st; a0 += Math.abs(fmg - am); a1 += Math.abs(fmg - st); if (fmg > am) beat++; sAM += fmg * am; sMM += am * am;
+        if (v != null && v !== 0 && !isNaN(v)) { const vf = favH ? -v : v; vn++; vs += vf; vm += fmg - vf; va += Math.abs(fmg - vf); } }
+      return { a, b, n, fm: fm / n, ms: ms / n, m0: m0 / n, m1: m1 / n, a0: a0 / n, a1: a1 / n, beat: beat / n, k: sMM ? sAM / sMM : NaN, vs: vn ? vs / vn : NaN, vm: vn ? vm / vn : NaN, va: vn ? va / vn : NaN, vn }; };
+    const rows = BK.map(row), tot = row([0, 999]), on = cur.a > 0;
+    const tr = (x, lab) => `<tr><td class="t">${lab}</td><td class="m">${x.n}</td><td class="m">${x.n ? f0(x.ms) : '-'}</td><td class="m">${x.n ? f0(x.fm) : '-'}</td><td class="m grp"><b>${x.n ? f(x.m0) : '-'}</b></td><td class="m">${x.n ? (x.beat * 100).toFixed(0) + '%' : '-'}</td><td class="m">${x.n ? f0(x.k, 2) : '-'}</td><td class="m">${x.n ? f0(x.a0) : '-'}</td>${on ? `<td class="m grp">${x.n ? f(x.m1) : '-'}</td><td class="m">${x.n ? f0(x.a1) : '-'}</td>` : ''}<td class="m grp">${x.vn ? f0(x.vs) : '-'}</td><td class="m">${x.vn ? f(x.vm) : '-'}</td><td class="m">${x.vn ? f0(x.va) : '-'}</td></tr>`;
+    return `<h4>Favorite vs dog miss by spread size</h4>${FBT.v2 ? '' : '<p class="note"><b>Run again</b> to include games without a Vegas line and every month (this run only has November-December games with a Vegas spread).</p>'}<p class="note">Every walk-forward game so far (with or without a Vegas line), grouped by the model's spread before any stretch. <b>Miss</b> = favorite's actual margin minus the model's spread: <b>+</b> = favorites won by more than the model said (spread too short in that range, more stretch helps), <b>-</b> = dogs did better (spread too long). <b>Fav beat model</b> = share of games the favorite won by more than the model spread (50% = balanced). <b>Implied x</b> = the multiplier on the model spread that best fits the real margins in that range (above 1 = stretch). Vegas columns use the same games' Vegas spread for comparison.</p>
+      <div class="tbl" style="max-height:none"><table class="bt"><thead><tr><th class="t">Model spread</th><th>Games</th><th>Avg model<small>spread</small></th><th>Avg fav<small>margin</small></th><th class="grp">Miss<small>no stretch</small></th><th>Fav beat<small>model</small></th><th>Implied x</th><th>Abs miss<small>no stretch</small></th>${on ? `<th class="grp">Miss<small>your stretch ${cur.a}${cur.T ? ', ' + cur.T + ' g' : ''}</small></th><th>Abs miss<small>your stretch</small></th>` : ''}<th class="grp">Avg Vegas<small>fav spread</small></th><th>Miss<small>vs Vegas</small></th><th>Abs miss<small>Vegas</small></th></tr></thead><tbody>
+      ${rows.map(x => tr(x, x.b < 999 ? `${x.a}-${x.b} pts` : `${x.a}+ pts`)).join('')}${tr(tot, '<b>All</b>')}</tbody></table></div>
+      <p class="note">Ranges are by model spread (0-8 means under 8, 8-16 under 16, and so on). Big-spread ranges have few games early, so a miss of a point or two there can be noise.</p>${cmpHtml(all, BK, cur)}`;
+  }
+  // Side by side: the current additive spread vs offense x defense (same ratings) vs the tempo model alone, on the same games and the same size ranges (by the current model's spread)
+  function cmpHtml(all, BK, cur) {
+    const R = all.filter(r => r.length >= 7 && !isNaN(r[5]) && !isNaN(r[6]));
+    if (!R.length) return `<h4>Side by side: additive vs offense x defense vs tempo model</h4><p class="note">This saved run is from before the side-by-side was added. <button type="button" class="sm" data-fbtrun="1">Run backtest</button> (takes a minute; it refits the model for every game day).</p>`;
+    const MD = [['Current (additive)', r => r[2]], ['Current + your stretch', r => progS(r[2], cur.a, cur.T, r[3])], ['Offense x defense', r => r[5]], ['Tempo model only', r => r[6]]].filter((x, q) => q !== 1 || cur.a > 0);
+    const st = (rows, fn) => { let n = 0, ms = 0, ab = 0, sq = 0, sAM = 0, sMM = 0, beat = 0, w = 0, l = 0, ps = 0; for (const r of rows) { const m = fn(r), m0 = r[2]; if (isNaN(m) || m0 === 0) continue; const favH = m0 < 0, fmg = favH ? r[0] : -r[0], mf = favH ? -m : m; n++; ms += fmg - mf; ab += Math.abs(fmg - mf); sq += (fmg - mf) ** 2; sAM += fmg * mf; sMM += mf * mf; if (fmg > mf) beat++;
+        const v = r[1]; if (v != null && !isNaN(v)) { const cov = r[0] + v, e = v - m; if (cov === 0 || Math.abs(e) < 0.25) continue; (e > 0) === (cov > 0) ? w++ : l++; } }
+      return { n, ms: ms / n, ab: ab / n, rm: Math.sqrt(sq / n), k: sMM ? sAM / sMM : NaN, beat: beat / n, w, l }; };
+    const g = (x, k = 1) => isNaN(x) ? '-' : x.toFixed(k), sg1 = x => isNaN(x) ? '-' : (x > 0 ? '+' : x < 0 ? '-' : '') + Math.abs(x).toFixed(1), ats = (w, l) => w + l ? `${w}-${l} (${(w / (w + l) * 100).toFixed(1)}%)` : '-';
+    const tots = MD.map(([lab, fn]) => Object.assign({ lab }, st(R, fn))), bestAb = Math.min(...tots.map(x => x.ab));
+    const inB = ([a, b]) => R.filter(r => { const am = Math.abs(r[2]); return am >= a && am < b; });
+    return `<h4>Side by side: additive vs offense x defense vs tempo model</h4><p class="note">Same games and the same walk-forward fits, three ways to turn ratings into a spread. <b>Current (additive)</b>: rating difference + home court (what the model uses now, before stretch). <b>Offense x defense</b>: the same ratings split into Adj O / Adj D, combined KenPom-style (one team's offense times the other's defense over the average), so elite offense vs bad defense grows faster than the sum and big mismatches stretch on their own. <b>Tempo model only</b>: possessions x points per possession from the tempo/efficiency fit (what drives totals), no rating blend or preseason fade. Lower absolute miss and RMSE = more accurate; miss near 0 in every range = no stretch needed; implied x near 1.00 = right size.</p>
+      <div class="tbl" style="max-height:none"><table class="bt"><thead><tr><th class="t">Spread from</th><th>Games</th><th class="grp">Abs miss</th><th>RMSE</th><th>Avg miss<small>+ = fav beat it</small></th><th>Fav beat</th><th>Implied x</th><th class="grp">ATS vs Vegas<small>where lines</small></th></tr></thead><tbody>
+      ${tots.map(x => `<tr${x.ab === bestAb ? ' style="outline:2px solid var(--gold)"' : ''}><td class="t">${x.lab}</td><td class="m">${x.n}</td><td class="m grp"><b>${g(x.ab, 2)}</b></td><td class="m">${g(x.rm, 2)}</td><td class="m">${sg1(x.ms)}</td><td class="m">${(x.beat * 100).toFixed(0)}%</td><td class="m">${g(x.k, 2)}</td><td class="m grp">${ats(x.w, x.l)}</td></tr>`).join('')}</tbody></table></div>
+      <div class="tbl" style="max-height:none"><table class="bt"><thead><tr><th class="t">Model spread</th><th>Games</th>${MD.map(([lab]) => `<th class="grp">${lab}<small>miss / abs</small></th><th>x</th>`).join('')}</tr></thead><tbody>
+      ${[...BK, [0, 999]].map(b => { const rows = inB(b), ss = MD.map(([, fn]) => st(rows, fn)), lo = Math.min(...ss.map(x => x.n ? x.ab : Infinity)); return `<tr><td class="t">${b[0] === 0 && b[1] === 999 ? '<b>All</b>' : b[1] < 999 ? `${b[0]}-${b[1]} pts` : `${b[0]}+ pts`}</td><td class="m">${rows.length}</td>${ss.map(x => `<td class="m grp"${x.n && x.ab === lo ? ' style="font-weight:700"' : ''}>${x.n ? `${sg1(x.ms)} / ${g(x.ab)}` : '-'}</td><td class="m">${x.n ? g(x.k, 2) : '-'}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
+      <p class="note">Outlined row: lowest absolute miss overall; bold cell: lowest absolute miss in that range. The ranges use the current model's spread for every column so each row compares the same games. ATS vs Vegas picks the side when a spread differs from Vegas by a quarter point or more; break-even at -110 is 52.4%.</p>`;
+  }
   function fbtRender() {
     const el = $('cbb-fbt-out'); if (!el || !det) return; const g = det.M.g, pc1 = (a, b) => a + b ? (a / (a + b) * 100).toFixed(1) + '%' : '-', f = (x, k = 2) => isNaN(x) ? '-' : x.toFixed(k), rec = (w, l) => w + l ? `${w}-${l} (${pc1(w, l)})` : '-';
     // saved pregame lines (no look-ahead)
@@ -2074,22 +2114,23 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
     const intro = `<p class="note">Is the model's spread too short? A slope above 1 means the model's spreads are shorter than the other number: <b>Vegas vs model</b> above 1 = Vegas lays more points than the model; <b>Actual vs model</b> above 1 = real margins run bigger than the model predicted (stretch the spread); near 1 = the model is right and Vegas is the one that's long. Favorites ATS is how often the Vegas favorite covered (pushes left out). Saved pregame lines are the model's own line captured before tip, so there is no look-ahead.</p>`;
     const savedT = saved.length ? `<div class="tbl" style="max-height:none"><table class="bt"><thead>${head}</thead><tbody>${sumRow('Saved pregame lines, season', saved)}${savedN.length ? sumRow('Saved pregame lines, November', savedN) : ''}</tbody></table></div>` : '<p class="note">No graded games with saved pregame lines and Vegas spreads yet.</p>';
     let bt = `<p class="note">Walk-forward: for each November and December day, the model is fit only on games before that day and predicts that day; the model spread is then stretched, flat or progressively (close games stay, big spreads grow, fading out over the early season), and compared with the Vegas spread and the result.</p><button type="button" id="cbb-fbt">Run backtest</button> <span class="note" id="cbb-fbtnote"></span>`;
-    if (FBT && FBT.rows.length && FBT.rows[0].length >= 5) { const all = FBT.rows, R = all.filter(r => r[4] === 10), s1 = fbtStats(R, 1), best = STRETCH.map(k => [k, fbtStats(R, k).mae]).sort((a, b) => a[1] - b[1])[0];
+    if (FBT && FBT.rows.length && FBT.rows[0].length >= 5) { const ALL = FBT.rows, all = ALL.filter(r => r[1] != null && !isNaN(r[1]) && (r[4] === 10 || r[4] === 11)), R = all.filter(r => r[4] === 10), s1 = fbtStats(R, 1), best = STRETCH.map(k => [k, fbtStats(R, k).mae]).sort((a, b) => a[1] - b[1])[0];
       const cur = { a: +$('s-stretch').value || 0, T: +$('s-stretcht').value || 0 }, grid = [];
       for (const a of PROG_A) for (const T of (a ? PROG_T : [0])) { const fn = r => progS(r[2], a, T, r[3]), sN = fbtStats(R, fn), sD = fbtStats(all.filter(r => r[4] === 11), fn), sA = fbtStats(all, fn); grid.push({ a, T, sN, sD, sA }); }
       const bm = grid.slice().sort((x, y) => x.sA.mae - y.sA.mae)[0], ba = grid.slice().sort((x, y) => y.sA.nw / (y.sA.nw + y.sA.nl || 1) - x.sA.nw / (x.sA.nw + x.sA.nl || 1))[0], nD = all.filter(r => r[4] === 11).length;
-      bt = `<p class="note">Walk-forward over ${FBT.days} days, ${R.length} November and ${nD} December games with a Vegas spread. Run ${new Date(FBT.ran).toLocaleString()}. November: Vegas favorites covered <b>${rec(s1.fc, s1.dc)}</b>${s1.pu ? `, ${s1.pu} push${s1.pu > 1 ? 'es' : ''}` : ''}; slopes at 1.0: Vegas vs model <b>${f(s1.bVM)}</b>, actual vs model <b>${f(s1.bAM)}</b>, actual vs Vegas <b>${f(s1.bAV)}</b>.</p>
+      bt = `<p class="note">Walk-forward over ${FBT.days} days (${ALL.length} games); ${R.length} November and ${nD} December games with a Vegas spread. Run ${new Date(FBT.ran).toLocaleString()}. November: Vegas favorites covered <b>${rec(s1.fc, s1.dc)}</b>${s1.pu ? `, ${s1.pu} push${s1.pu > 1 ? 'es' : ''}` : ''}; slopes at 1.0: Vegas vs model <b>${f(s1.bVM)}</b>, actual vs model <b>${f(s1.bAM)}</b>, actual vs Vegas <b>${f(s1.bAV)}</b>.</p>
         <h4>Progressive stretch (close games stay, big spreads grow)</h4><p class="note">Spread x (1 + strength x |spread| / 20): at strength 0.2 a 5-point spread becomes 5.25, a 10-point spread 11, a 20-point spread 24 and a 30-point spread 39. It fades to nothing as the two teams average the taper's games played. Outlined: lowest spread miss over both months; <b>bold row label</b>: best ATS.</p>
         <div class="tbl" style="max-height:none"><table class="bt"><thead><tr><th class="t">Strength</th><th>Taper<small>games</small></th><th class="grp">Nov ATS</th><th>Nov picks dog</th><th>Nov miss</th><th class="grp">Dec ATS</th><th>Dec miss</th><th class="grp">Both ATS</th><th>Both miss</th><th></th></tr></thead><tbody>
         ${grid.map(x => { const pl = x.sN.dw + x.sN.dl + x.sN.fw + x.sN.fl, on = x.a === cur.a && (x.a === 0 || x.T === cur.T); return `<tr${x === bm ? ' style="outline:2px solid var(--gold)"' : ''}><td class="t">${x === ba ? '<b>' : ''}${x.a ? x.a.toFixed(2) : 'Off (current model)'}${x === ba ? '</b>' : ''}</td><td class="m">${x.a ? (x.T || 'none') : ''}</td><td class="m grp">${rec(x.sN.nw, x.sN.nl)}</td><td class="m">${pl ? (x.sN.dp / pl * 100).toFixed(0) + '%' : '-'}</td><td class="m">${f(x.sN.mae)}</td><td class="m grp">${nD ? rec(x.sD.nw, x.sD.nl) : '-'}</td><td class="m">${nD ? f(x.sD.mae) : '-'}</td><td class="m grp"><b>${rec(x.sA.nw, x.sA.nl)}</b></td><td class="m">${f(x.sA.mae)}</td><td>${on ? '<span class="note">in use</span>' : `<button type="button" class="ghost sm" data-stuse="${x.a},${x.T}">Use</button>`}</td></tr>`; }).join('')}</tbody></table></div>
         <p class="note">Vegas spread miss: Nov ${f(fbtStats(R, 1).vmae)}, both months ${f(fbtStats(all, 1).vmae)}. Break-even at -110 is 52.4%. With a few hundred games, 2-3 points of cover % is noise; trust the spread miss more than ATS. December rows only fill in once December games are played.</p>
+        ${sizeHtml(ALL, cur)}
         <h4>Flat stretch, November (every spread x the same multiplier)</h4>
         <div class="tbl" style="max-height:none"><table class="bt"><thead><tr><th class="t">Model spread</th><th>Plays</th><th>Picks dog</th><th>Dog picks ATS</th><th>Fav picks ATS</th><th>All picks ATS</th><th>Spread miss<small>model</small></th><th>Spread miss<small>Vegas</small></th></tr></thead><tbody>
         ${STRETCH.map(k => { const s = fbtStats(R, k), pl = s.dw + s.dl + s.fw + s.fl; return `<tr${k === best[0] ? ' style="outline:2px solid var(--gold)"' : ''}><td class="t">${k === 1 ? 'As is (x1.00)' : 'Stretched x' + k.toFixed(2)}</td><td class="m">${s.nw + s.nl}</td><td class="m">${pl ? (s.dp / pl * 100).toFixed(0) + '%' : '-'}</td><td class="m">${rec(s.dw, s.dl)}</td><td class="m">${rec(s.fw, s.fl)}</td><td class="m"><b>${rec(s.nw, s.nl)}</b></td><td class="m">${f(s.mae)}</td><td class="m">${f(s.vmae)}</td></tr>`; }).join('')}</tbody></table></div>
         <button type="button" id="cbb-fbt" class="ghost sm">Run again</button> <span class="note" id="cbb-fbtnote"></span>`; }
     el.innerHTML = `<div class="panel"><h3>Calibration: favorites vs underdogs</h3>${intro}${savedT}<h4>Backtest: early-season spread stretch</h4>${bt}${sdbtHtml()}</div>`;
   }
-  $('cbb-fbt-out').addEventListener('click', e => { if (e.target.id === 'cbb-fbt') runFbt(); if (e.target.id === 'cbb-sdbt') runSdbt(); const su = e.target.closest('[data-sduse]'); if (su) { $('s-sd').value = su.dataset.sduse; $('s-sd').dispatchEvent(new Event('change', { bubbles: true })); fbtRender(); return; } const u = e.target.closest('[data-stuse]'); if (u) { const [a, T] = u.dataset.stuse.split(',').map(Number); $('s-stretch').value = a; $('s-stretcht').value = a ? T : $('s-stretcht').value; $('s-stretch').dispatchEvent(new Event('change', { bubbles: true })); fbtRender(); } });
+  $('cbb-fbt-out').addEventListener('click', e => { if (e.target.id === 'cbb-fbt' || e.target.closest('[data-fbtrun]')) runFbt(); if (e.target.id === 'cbb-sdbt') runSdbt(); const su = e.target.closest('[data-sduse]'); if (su) { $('s-sd').value = su.dataset.sduse; $('s-sd').dispatchEvent(new Event('change', { bubbles: true })); fbtRender(); return; } const u = e.target.closest('[data-stuse]'); if (u) { const [a, T] = u.dataset.stuse.split(',').map(Number); $('s-stretch').value = a; $('s-stretcht').value = a ? T : $('s-stretcht').value; $('s-stretch').dispatchEvent(new Event('change', { bubbles: true })); fbtRender(); } });
   window.__liveInj = window.__liveInj || {}; window.__liveInj.cbb26_inj = () => INJ;
   function injChanged() { LS.set('cbb26_inj', INJ); IBT = null; LS.set('cbb26_ibt', null); scoresChanged(); }
   function deterministic() {
@@ -2100,16 +2141,23 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
     $('status').textContent = `${played.toLocaleString()} of ${M.g.n.toLocaleString()} games final · ${n} teams · league HFA ${S.F.leagueHfa.toFixed(2)}`;
   }
 
-  // Ratings and Rank as they stood some hours ago: rerun the model without finals that tipped after the cutoff
+  // Comparison points = the nightly refreshes (12:05 AM Pacific). Daily: the refresh the night before the latest one. Weekly: the Monday refresh (after Sunday's games) before the latest one.
+  const nightAt = d => { const [y, m, dd] = d.split('-').map(Number); for (const h of [8, 7]) { const t = Date.UTC(y, m - 1, dd, h, 5); if (new Date(t).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hour12: false }) % 24 === 0) return t; } return Date.UTC(y, m - 1, dd, 8, 5); };
+  const ptDay = t => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }), dayAdd = (d, k) => new Date(Date.parse(d + 'T12:00:00Z') + k * 864e5).toISOString().slice(0, 10);
+  function nightCut(kind) { const now = Date.now(); let d0 = ptDay(now); if (nightAt(d0) > now) d0 = dayAdd(d0, -1); // d0 = day of the latest refresh
+    if (kind === 'd') return nightAt(dayAdd(d0, -1));
+    let d = dayAdd(d0, -1); while (new Date(d + 'T12:00:00Z').getUTCDay() !== 1) d = dayAdd(d, -1); return nightAt(d); }
+  const cutLab = kind => `since the ${new Date(nightCut(kind)).toLocaleDateString([], { timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric' })} nightly refresh`;
+  // Ratings and Rank as they stood at a nightly refresh ('d' daily, 'w' weekly): rerun the model without finals that tipped after it
   const asOfCache = {};
-  function asOf(hours) {
-    const hb = Math.floor(Date.now() / 36e5), c = asOfCache[hours];
-    if (c && c.det === det && c.hb === hb) return c;
-    const cut = Date.now() - hours * 36e5, eff = effectiveGames(); let k = 0;
+  function asOf(kind) {
+    const cut = nightCut(kind), c = asOfCache[kind];
+    if (c && c.det === det && c.cut === cut) return c;
+    const eff = effectiveGames(); let k = 0;
     for (const [j, v] of gameDate) { if (!eff[j] || eff[j][2] == null) continue; const t = v.t ? Date.parse(v.t) : Date.parse(v.d + 'T12:00:00'); if (t > cut) { eff[j] = [eff[j][0], eff[j][1], null, eff[j][3], null, 0]; k++; } }
     let live = det.S.live, rank = det.R.rank;
     if (k) { const M = Engine.prepare(Object.assign({}, DATA, { nonconf: ncNow(), games: eff, params: params() })), S = Engine.build(M); live = S.live; rank = Engine.tally(M, S, M.g.vs, M.g.hs).rank; }
-    return (asOfCache[hours] = { det, hb, live, rank, games: k });
+    return (asOfCache[kind] = { det, cut, live, rank, games: k });
   }
   const dSpan = (x, d = 0) => `<span class="${x > 0 ? 'up' : x < 0 ? 'dn' : ''}">${Math.abs(x) < (d ? 0.005 : 0.5) ? (d ? '0.00' : '0') : (x > 0 ? '+' : '-') + Math.abs(x).toFixed(d)}</span>`;
 
@@ -2253,8 +2301,8 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
   const rkCols = [
     { k: 'rp', l: '', v: i => curR().rank[i], f: (x, i) => BKUI.rpBtn('data-cbrp', i), asc: 1 },
     { k: 'crank', l: 'Rank', s: 'current', v: i => curR().rank[i], f: (x, i) => x + (BKUI.h2hStar(curR(), i)), asc: 1 },
-    { k: 'd24', l: 'Δ Rank', s: '24 hrs', v: i => asOf(24).rank[i] - det.R.rank[i], f: x => dSpan(x) },
-    { k: 'd7', l: 'Δ Rank', s: '1 week', v: i => asOf(168).rank[i] - det.R.rank[i], f: x => dSpan(x) },
+    { k: 'd24', l: 'Δ Rank', s: 'day', v: i => asOf('d').rank[i] - det.R.rank[i], f: x => dSpan(x) },
+    { k: 'd7', l: 'Δ Rank', s: 'week', v: i => asOf('w').rank[i] - det.R.rank[i], f: x => dSpan(x) },
     ...base,
     { k: 'rec', l: 'Record', grp: 1, v: i => curR().W[i] - curR().L[i] / 100, f: (x, i) => `${curR().W[i]}-${curR().L[i]}` },
     { k: 'crec', l: 'Conf', s: 'record', v: i => curR().CW[i] - curR().CL[i] / 100, f: (x, i) => `${curR().CW[i]}-${curR().CL[i]}` },
@@ -2911,11 +2959,11 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
       return `<div class="bgc"><div class="bgc-top">${gqiBadge(q)}<span>${done ? 'Final' + (G[j][5] || (entered.get(j) || [])[2] ? ' (OT)' : '') : t ? new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}${done ? '' : netTag(j)}</span></div><div class="bgc-t"><span>${tl(v)}</span>${sc(g.vs[j], g.hs[j])}</div><div class="bgc-t"><span><small class="note">${g.neu[j] ? 'vs' : '@'}</small> ${tl(h)}</span>${sc(g.hs[j], g.vs[j])}</div><div class="bgc-l"><span>Model <b>${esc(teams[fav].name)} ${sp5(-Math.abs(sp))}</b></span>${vg && vg.vsp != null ? `<span>Vegas <b>${vg.vsp === 0 ? 'PK' : `${esc(teams[vg.vsp < 0 ? h : v].name)} ${sp5(-Math.abs(vg.vsp))}`}</b></span>` : ''}<span>${pc(Math.max(ph, 1 - ph))}%</span></div></div>`; };
     const gamesHtml = games.length ? `<div class="bgcards">${games.map(gCard).join('')}</div><div class="tbl bgtbl"><table><thead><tr><th>GQI</th><th class="t">Game</th><th>Tip</th><th>Model</th><th>Vegas</th><th>Fav win %</th><th>Final</th></tr></thead><tbody>${games.map(gRow).join('')}</tbody></table></div><p class="note"><a class="tlink" href="#schedule">Full schedule</a></p>` : '<p class="note">No upcoming games with dates yet. Load the season from ESPN on the Scores tab.</p>';
     // rating movers
-    const ao = asOf(24), base = ao.live, since = 'last 24 hours';
+    const ao = asOf('d'), base = ao.live, since = cutLab('d');
     const mv = [...Array(n).keys()].map(i => ({ i, d: S.live[i] - base[i], r: ao.rank[i] - det.R.rank[i] })).filter(x => Math.abs(x.d) >= 0.01);
     const up = mv.filter(x => x.d > 0).sort((x, y) => y.d - x.d).slice(0, 5), dn = mv.filter(x => x.d < 0).sort((x, y) => x.d - y.d).slice(0, 5);
     const mvLi = x => `<li>${tl(x.i)} <small>${dSpan(x.d, 2)} · now ${S.live[x.i].toFixed(2)} · Rank #${det.R.rank[x.i]} (${dSpan(x.r)})</small></li>`;
-    const moversHtml = mv.length ? `<div class="two"><div><h3 class="sub3">Up</h3><ol class="glist">${up.map(mvLi).join('') || '<li class="note">None</li>'}</ol></div><div><h3 class="sub3">Down</h3><ol class="glist">${dn.map(mvLi).join('') || '<li class="note">None</li>'}</ol></div></div><p class="note">${ao.games} final${ao.games === 1 ? '' : 's'} in the last 24 hours. Every rating moves a little after any game because the ratings are fit together.</p>` : `<p class="note">No rating changes in the ${since}.</p>`;
+    const moversHtml = mv.length ? `<div class="two"><div><h3 class="sub3">Up</h3><ol class="glist">${up.map(mvLi).join('') || '<li class="note">None</li>'}</ol></div><div><h3 class="sub3">Down</h3><ol class="glist">${dn.map(mvLi).join('') || '<li class="note">None</li>'}</ol></div></div><p class="note">${ao.games} final${ao.games === 1 ? '' : 's'} ${since}. Every rating moves a little after any game because the ratings are fit together.</p>` : `<p class="note">No rating changes ${since}.</p>`;
     // 1 seeds and bubble
     const t10 = [...Array(n).keys()].sort((x, y) => S.live[y] - S.live[x]).slice(0, 10);
     const top10 = `<div class="tbl"><table><thead><tr><th>#</th><th class="t">Team</th><th>Rating</th><th>Record</th><th>Δ Pre</th></tr></thead><tbody>${t10.map((i, k) => { const d = S.live[i] - teams[i].pre; return `<tr><td class="m">${k + 1}</td><td class="t">${tl(i)} <small class="note">${esc(confAb(teams[i].conf))}</small></td><td class="m">${S.live[i].toFixed(2)}</td><td class="m">${R.W[i]}-${R.L[i]}</td><td class="m"><span class="${d > 0.005 ? 'up' : d < -0.005 ? 'dn' : ''}">${Math.abs(d) < 0.005 ? '0.00' : (d > 0 ? '+' : '-') + Math.abs(d).toFixed(2)}</span></td></tr>`; }).join('')}</tbody></table></div><p class="note"><a class="tlink" href="#rankings">Full rankings</a></p>`;
@@ -2927,18 +2975,18 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
       const bl = i => `<li>${tl(i)} <small>${pc(a.cnt.field[i] / a.nSims)}%</small></li>`;
       bubbleHtml = `<div class="two"><div><h3 class="sub3">Last 4 in</h3><ol class="glist">${in4.map(bl).join('')}</ol></div><div><h3 class="sub3">First 4 out</h3><ol class="glist">${out4.map(bl).join('')}</ol></div></div><p class="note"><a class="tlink" href="#bracket">Full bubble watch</a></p>`;
       // Field odds 24 hours ago: the latest saved run at least 24 hours old (else the oldest saved run)
-      const hist = (LS.get('cbb26_runhist') || []).filter(x => x && x.at && x.field), cut = Date.now() - 864e5, olds = hist.filter(x => x.at <= cut);
+      const hist = (LS.get('cbb26_runhist') || []).filter(x => x && x.at && x.field), cut = nightCut('d') + 3 * 36e5, olds = hist.filter(x => x.at <= cut);
       const prev = olds.length ? olds[olds.length - 1] : hist.length > 1 ? hist[0] : null;
       if (prev && prev.field) {
         const ch = [...Array(n).keys()].map(i => ({ i, d: a.cnt.field[i] / a.nSims - (prev.field[i] || 0) })).filter(x => Math.abs(x.d) >= 0.02).sort((x, y) => Math.abs(y.d) - Math.abs(x.d)).slice(0, 8);
         oddsMv = ch.length ? `<ol class="glist">${ch.map(x => `<li>${tl(x.i)} <small><span class="${x.d > 0 ? 'up' : 'dn'}">${x.d > 0 ? '+' : '-'}${Math.abs(x.d * 100).toFixed(1)}</span> · now ${pc(a.cnt.field[x.i] / a.nSims)}%</small></li>`).join('')}</ol>` : '<p class="note">No team’s field odds moved 2 points or more since the previous run.</p>';
-        oddsMv += `<p class="note">${olds.length ? 'Last 24 hours: compared' : 'No run from 24 or more hours ago yet, so compared'} with the run from ${new Date(prev.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Small moves can be sim noise.</p>`;
-      } else oddsMv = '<p class="note">Changes show up once there are runs from different times. Moves are measured over the last 24 hours.</p>';
+        oddsMv += `<p class="note">${olds.length ? 'Compared' : 'No run from the night before yet, so compared'} with the run from ${new Date(prev.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Small moves can be sim noise.</p>`;
+      } else oddsMv = '<p class="note">Changes show up once there are runs from different times. Moves are measured from the nightly refresh the night before.</p>';
     }
     // movement over the last 24 hours (rank and power-rating rank)
-    let A1 = null; try { A1 = det && R === det.R ? asOf(24) : null; } catch (e) {}
+    let A1 = null; try { A1 = det && R === det.R ? asOf('d') : null; } catch (e) {}
     const prk = live => { const o = new Int32Array(n); [...Array(n).keys()].sort((a, b) => live[b] - live[a]).forEach((i, r) => (o[i] = r + 1)); return o; }, pNow = A1 ? prk(S.live) : null, pOld = A1 ? prk(A1.live) : null;
-    const t25i = i => ({ name: teams[i].name, logo: LOGOS[teams[i].name], href: '#' + slug(teams[i].name), rec: `${R.W[i]}-${R.L[i]}`, rating: (S.live[i] >= 0 ? '+' : '-') + Math.abs(S.live[i]).toFixed(2), c: (TCOL[teams[i].name] || [])[0], a: (TCOL[teams[i].name] || [])[1], mvR: A1 ? A1.rank[i] - R.rank[i] : 0, mvP: A1 ? pOld[i] - pNow[i] : 0, mvLab: 'in the last 24 hours' });
+    const t25i = i => ({ name: teams[i].name, logo: LOGOS[teams[i].name], href: '#' + slug(teams[i].name), rec: `${R.W[i]}-${R.L[i]}`, rating: (S.live[i] >= 0 ? '+' : '-') + Math.abs(S.live[i]).toFixed(2), c: (TCOL[teams[i].name] || [])[0], a: (TCOL[teams[i].name] || [])[1], mvR: A1 ? A1.rank[i] - R.rank[i] : 0, mvP: A1 ? pOld[i] - pNow[i] : 0, mvLab: since });
     const t25 = BKUI.top25({ rk: [...Array(n).keys()].sort((x, y) => R.rank[x] - R.rank[y]).slice(0, 25).map(t25i), pr: [...Array(n).keys()].sort((x, y) => S.live[y] - S.live[x]).slice(0, 25).map(t25i) });
     const fv = a ? [...Array(n).keys()].map(i => ({ i, p: a.cnt.champ[i] / a.nSims })).filter(x => x.p > 0).sort((x, y) => y.p - x.p).map(({ i, p }) => Object.assign(t25i(i), { p, q: a.cnt.f4[i] / a.nSims })) : [];
     const fvP = a ? BKUI.favs(fv, 'Title favorites', `National title odds from ${a.nSims.toLocaleString()} sims.`, 'Final Four') : '';
@@ -2947,7 +2995,7 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
       <div class="panel"><h3>Top 10 power ratings</h3>${top10}</div>
       <div class="panel"><h3>Rating movers <small class="note">${since}</small></h3>${moversHtml}</div>
       <div class="panel"><h3>Bubble</h3>${bubbleHtml || '<p class="note">Click Refresh to see the bubble.</p>'}</div>
-      <div class="panel"><h3>Field odds movers <small class="note">last 24 hours</small></h3>${oddsMv || '<p class="note">Click Refresh to see changes.</p>'}</div>
+      <div class="panel"><h3>Field odds movers <small class="note">${since}</small></h3>${oddsMv || '<p class="note">Click Refresh to see changes.</p>'}</div>
     </div>`;
   }
   const autoPref = () => { try { return localStorage.getItem('cbb26_auto') !== '0'; } catch (e) { return true; } };
@@ -7223,16 +7271,17 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
         const g = MODEL.M.g, meta = MODEL.meta, nmT = s_ => String(s_ || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, ''), teamOf = nm_ => T().findIndex(t => t.name === nm_) >= 0 ? T().findIndex(t => t.name === nm_) : T().findIndex(t => nmT(t.name) === nmT(nm_) || nmT(t.abbr) === nmT(nm_));
         const daysOf = i => { const out = []; for (let k = 0; k < g.n; k++) if (g.h[k] === i || g.v[k] === i) out.push({ d: dayOf(meta[k].date), w: meta[k].post ? 100 : meta[k].week }); return out.sort((a, b) => a.d < b.d ? -1 : 1); };
         const near = (L, d) => { const t0 = Date.parse(d + 'T12:00:00'); let best = -1, bd = 4; L.forEach((x, k) => { const dd = Math.abs(Date.parse(x.d + 'T12:00:00') - t0) / 864e5; if (dd < bd) { bd = dd; best = k; } }); return best; };
-        let add = 0, dup = 0, ext = 0, bad = 0; for (const y of list) { if (!y || !y.team || !isFinite(+y.pts)) continue; const ti = teamOf(y.team); if (ti < 0) { bad++; continue; } const team = T()[ti].name, L = daysOf(ti);
+        let add = 0, dup = 0, ext = 0, bad = 0, low = 0; for (const y of list) { if (!y || !y.team || !isFinite(+y.pts)) continue; const ti = teamOf(y.team); if (ti < 0) { bad++; continue; } const team = T()[ti].name, L = daysOf(ti);
           let from = /^\d{4}-\d{2}-\d{2}$/.test(y.from || '') ? y.from : null, to = y.to || null;
           if (!from && y.out_for) { const k = near(L, y.out_for); if (k < 0) { bad++; continue; } const m = Math.max(1, +y.missed || 1); from = y.from_week ? (L.find(x => x.w >= +y.from_week) || L[k]).d : L[Math.max(0, k - m + 1)].d; to = y.through === 'season' ? null : y.through === 'game' || !y.through ? L[k].d : y.through; }
           if (!from) { bad++; continue; }
+          if (y.player) { const st0 = playerStats(team, y.player); if (st0 && !injKeepF(st0)) { low++; continue; } }
           const iv = +y.pts < 0 ? { pts: +y.pts, line: 'benching (team better) · points from file' } : y.player ? injValue(team, y.player, +y.pts) : { pts: Math.max(0.5, +y.pts), line: 'no player name · points from file' };
           const x = { team, pts: y.why === 'bench' ? 0 : iv.pts, from, to, note: String(y.note || '').slice(0, 80), player: y.player || '', src: y.src || 'RotoWire', added: j.at || '', stat: iv.line }; if (y.side) x.side = y.side; else if (iv.st) x.side = iv.st.side; if (y.why === 'bench') x.why = 'bench';
           if (INJP.some(z => same(x, z))) { dup++; continue; }
           const old = INJ.find(z => same(x, z)); if (old) { const later = !x.to ? !!old.to : old.to && x.to > old.to; if (!later) { dup++; continue; } x.ext = 1; x.from = old.from < x.from ? old.from : x.from; ext++; }
           else add++; INJP.push(x); }
-        LS.set('cfb26_injp', INJP); render(); const m2 = $('fb-sch-out').querySelector('[data-injmsg]'); if (m2) m2.textContent = `${add} new, ${ext} extended, ${dup} already tracked${bad ? `, ${bad} skipped (team or game not found)` : ''}.`;
+        LS.set('cfb26_injp', INJP); render(); const m2 = $('fb-sch-out').querySelector('[data-injmsg]'); if (m2) m2.textContent = `${add} new, ${ext} extended, ${dup} already tracked${low ? `, ${low} skipped (under 40 yds/g and 3 tkl/g)` : ''}${bad ? `, ${bad} skipped (team or game not found)` : ''}.`;
       } catch (e) { if (msg) msg.textContent = 'Not an injury update file.'; } };
     root.querySelectorAll('[data-injed]').forEach(b => b.onclick = () => { const k = +b.dataset.injed, x = INJ[k]; q('team').value = x.team; q('pts').value = x.pts; q('from').value = x.from; rest.checked = !x.to; to.value = x.to || ''; sync(); q('note').value = x.note || ''; q('side').value = x.side || ''; q('why').value = x.why || ''; mode(k); q('pts').focus(); });
   }
@@ -8100,13 +8149,15 @@ onmessage = e => { if (e.data.rbt) return recBacktest(e.data); if (e.data.sdbt) 
     if (!gp) return null; const pg = tot.map(v => v / gp);
     let { pos, val, pts } = pgValue(pg), f = x => Math.round(x); { const a0 = ids.find(x => fbWar().has(x)); if (a0) { const w = fbWar().get(a0), wp = warPtsF(a0, pos === 'OTH' ? null : pos); if (wp != null) { pts = wp; val = w.pg; } } }
     const line = pos === 'QB' ? `${f(pg[0])} pass + ${f(pg[1])} rush yds/g` : pos === 'RB' ? `${f(pg[1])} rush + ${f(pg[2])} rec yds/g` : pos === 'WR' ? `${f(pg[2])} rec yds/g` : pos === 'DEF' ? `${pg[4].toFixed(1)} tkl, ${pg[5].toFixed(1)} sk, ${pg[6].toFixed(1)} TFL/g` : 'little box-score production';
-    return { gp, pos, pts, val, line: `${gp} GP · ${line}`, games, side: pos === 'DEF' ? 'D' : 'O' };
+    return { gp, pg, pos, pts, val, line: `${gp} GP · ${line}`, games, side: pos === 'DEF' ? 'D' : 'O' };
   }
-  // players who have dropped out of the box score: produced in at least 2 games, worth 1+ pt (or a QB), and missing from the team's latest game(s)
+  // injury report threshold (football): 40+ total yards per game (pass + rush + rec) or 3+ tackles per game; anyone below is skipped
+  const injKeepF = st => !!st && st.pg && (st.pg[0] + st.pg[1] + st.pg[2] >= 40 || st.pg[4] >= 3);
+  // players who have dropped out of the box score: 2+ games, above the threshold, and missing from the team's latest game(s)
   function findMissing() {
     const out = [], seen = new Set(), rej = new Set(LS.get('cfb26_injrej') || []);
     for (const id of Object.keys(PB.n)) { const [nm, tid] = PB.n[id]; const i = MODEL.teams.findIndex(t => t.espn === tid); if (i < 0 || MODEL.teams[i].div !== 'FBS') continue; const team = MODEL.teams[i].name, k = team + '|' + playerKey(nm); if (seen.has(k)) continue; seen.add(k);
-      const st = playerStats(team, nm); if (!st || st.gp < 2 || (st.pts < 1 && st.pos !== 'QB')) continue; const G = st.games, f0 = G.findIndex(x => x.in); if (f0 < 0) continue; let iv = null;
+      const st = playerStats(team, nm); if (!st || st.gp < 2 || !injKeepF(st)) continue; const G = st.games, f0 = G.findIndex(x => x.in); if (f0 < 0) continue; let iv = null;
       // every stretch of the team's box scores he wasn't in, after his first game: the current one (through the latest game) and earlier ones he came back from
       for (let q = f0 + 1; q < G.length; q++) { if (G[q].in) continue; let e = q; while (e + 1 < G.length && !G[e + 1].in) e++; const n = e - q + 1, cur = e === G.length - 1, from = G[q].d, to = G[e].d, key = k + '|' + from; q = e; if (rej.has(key)) continue;
         iv = iv || injValue(team, nm, st.pts); out.push({ team, player: nm, pts: iv.pts, from, to, stat: iv.line, note: `${st.pos} ${nm} ${cur ? `not in the last ${n} box score${n > 1 ? 's' : ''}` : `missed ${n} game${n > 1 ? 's' : ''} (${String(from).slice(5)} to ${String(to).slice(5)})`} (check: injury or benched?)`, side: st.side, src: 'ESPN box scores', key }); } }
