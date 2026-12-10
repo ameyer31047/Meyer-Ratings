@@ -915,7 +915,8 @@ window.tvGrid = (() => { const ORD = ['ABC', 'CBS', 'NBC', 'FOX', 'ESPN', 'ESPN2
           <label class="f" for="s-h2hrn">Head-to-head range: games to reach the end value<input id="s-h2hrn" type="number" min="0" max="40" step="1" value="20"></label></div>
         <p class="note">Rank = each ranking (SOR, margin test, RPI, Power Rating) times its weight. SOR = wins minus what the #25 team would expect against the same games; margin test = points per game better than the #25 team would do (each loss a 4-point penalty).</p>
         <label class="f" for="s-loc">Seeding location (Bracket V1)<select id="s-loc"><option value="both">Both</option><option value="city">City only</option><option value="region">Region only</option></select></label>
-        <label class="f" for="s-locw">City weight when Both<input id="s-locw" type="number" min="0" max="1" step="0.05" value="0.5"></label>
+        <label class="f" for="s-locw">Region vs city when Both: 1-8 seeds<span class="rng"><small>Region</small><input id="s-locw" type="range" min="0" max="1" step="0.05" value="0.5" oninput="this.parentNode.querySelector('b').textContent=Math.round(this.value*100)+'% city'"><small>City</small><b>50% city</b></span></label>
+        <label class="f" for="s-locw2">Region vs city when Both: 9-16 seeds<span class="rng"><small>Region</small><input id="s-locw2" type="range" min="0" max="1" step="0.05" value="0.5" oninput="this.parentNode.querySelector('b').textContent=Math.round(this.value*100)+'% city'"><small>City</small><b>50% city</b></span></label>
       </div>
       <div class="panel"><h3>Display</h3>
         <label class="f" for="s-gqi">GQI quality weight<input id="s-gqi" type="number" min="0" max="1" step="0.05" value="0.65"></label>
@@ -1517,10 +1518,44 @@ const Tourney = (() => {
 
   // ---- seeding ----
   function seed(M, T, R) {
-    const { teams } = M, ST = T.ST, w = 0.5;
+    const { teams } = M;
     const order = [...Array(M.n).keys()].filter(i => R.auto[i] || R.atLarge[i] > 0).sort((a, b) => R.rank[a] - R.rank[b]);
-    const F = order.slice(0, 76), Tn = k => F[k - 1];
-    const conf = i => teams[i].conf, S = i => T.st[i];
+    const F = order.slice(0, 76), conf = i => teams[i].conf;
+    // Seed line of every team for an order F (1-16; the 9-13 lines follow the unit / play-in layout below, a play-in partner sits on its leader's line)
+    const lineMap = F => { const ln = new Map(); F.slice(0, 32).forEach((t, k) => ln.set(t, 1 + (k >> 2)));
+      const al = F.slice(0, 62), la = al.filter(i => !(R.atLarge[i] > 0)).slice(-4), pool = F.slice(32, 62).filter(i => !la.includes(i)), pl = pool.filter(i => R.atLarge[i] > 0).slice(-12);
+      const un = pool.filter(i => { const k = pl.indexOf(i); return k < 0 || k % 2 === 0; }); un.forEach((t, u) => ln.set(t, 9 + Math.min(4, u >> 2)));
+      pl.forEach((t, k) => { if (k % 2) ln.set(t, ln.get(pl[k - 1])); }); la.forEach(t => ln.set(t, 14)); F.slice(62, 68).forEach(t => ln.set(t, 15)); F.slice(68, 76).forEach(t => ln.set(t, 16)); return ln; };
+    // First-round pods 8/9, 7/10, 6/11, 5/12: a conference with 5+ of the pod's 8 teams can't avoid playing itself, so its lowest team in the pod moves down a line
+    // (swaps with the best team on the next line from another conference), then the pods are checked again
+    for (let it = 0; it < 24; it++) { const ln = lineMap(F); let moved = false;
+      for (const a of [8, 7, 6, 5]) { const lo = 17 - a, band = F.filter(t => ln.get(t) === a || ln.get(t) === lo), cnt = {}; band.forEach(t => { cnt[conf(t)] = (cnt[conf(t)] || 0) + 1; });
+        const cf = Object.keys(cnt).find(c => cnt[c] >= 5); if (!cf) continue;
+        const low = band.filter(t => conf(t) === cf).pop(), nx = F.find(t => ln.get(t) === lo + 1 && conf(t) !== cf); if (low == null || nx == null) continue;
+        const p1 = F.indexOf(low), p2 = F.indexOf(nx); F[p1] = nx; F[p2] = low; moved = true; break; }
+      if (!moved) break; }
+    // Seed, then if a first-round game or a pure second-round game (no play-in team) is still a conference matchup, move the lower team (a direct 5-13 seed) down a line and seed again
+    let B = seedF(M, T, R, F); const moved = new Set();
+    for (let it = 0; it < 20; it++) { const bad = seedConflict(B, conf); if (bad == null || moved.has(bad)) break; const ln = lineMap(F), L0 = ln.get(bad);
+      // an at-large play-in team: trade places with the nearest other play-in team from another conference (re-pairs the play-ins)
+      if (B.Q.includes(bad)) { const pq = F.indexOf(bad), cand = B.Q.filter(t => t != null && t !== bad && conf(t) !== conf(bad) && !moved.has(t)).sort((a, b) => Math.abs(F.indexOf(a) - pq) - Math.abs(F.indexOf(b) - pq))[0]; if (cand == null) break;
+        moved.add(bad); const p2 = F.indexOf(cand); F[pq] = cand; F[p2] = bad; B = seedF(M, T, R, F); continue; } if (!(L0 >= 5 && L0 <= 13)) break;
+      const same = t => (R.atLarge[t] > 0) === (R.atLarge[bad] > 0), nx = F.find(t => ln.get(t) === L0 + 1 && conf(t) !== conf(bad) && same(t)) ?? (L0 < 13 ? F.find(t => ln.get(t) === L0 + 1 && conf(t) !== conf(bad)) : null); if (nx == null) break;
+      moved.add(bad); const p1 = F.indexOf(bad), p2 = F.indexOf(nx); F[p1] = nx; F[p2] = bad; B = seedF(M, T, R, F); }
+    return B;
+  }
+  // the lower team of the first conference conflict in B: first-round games (5-12 lines vs their opponent) and second-round games between two directly placed teams; null if none
+  function seedConflict(B, conf) { const dir = x => x != null && x.pi == null, piT = x => x != null && x.pi != null && x.pi < 6 ? [B.Q[2 * x.pi], B.Q[2 * x.pi + 1]] : [];
+    for (let k = 0; k < 6; k++) if (B.Q[2 * k] != null && B.Q[2 * k + 1] != null && conf(B.Q[2 * k]) === conf(B.Q[2 * k + 1])) return B.Q[2 * k + 1];
+    for (let r = 1; r <= 16; r++) { for (const t of piT(B.O[r])) if (conf(t) === conf(B.N[r])) return t; if (r > 12) for (const t of piT(B.P[r])) if (conf(t) === conf(B.M[r])) return t; }
+    for (let r = 1; r <= 16; r++) { const m = B.M[r], n = B.N[r], o = B.O[r], p = B.P[r];
+      if (dir(o) && conf(o) === conf(n)) return o; if (r > 12 && dir(p) && conf(p) === conf(m)) return p; if (dir(o) && conf(o) === conf(m)) return o; if (conf(n) === conf(m)) return n; if (dir(p) && r > 8 && (conf(p) === conf(n) || (dir(o) && conf(p) === conf(o)))) return dir(o) && conf(p) === conf(o) ? o : n; }
+    return null; }
+  function seedF(M, T, R, F) {
+    const { teams } = M, ST = T.ST, w = 0.5, Tn = k => F[k - 1], conf = i => teams[i].conf, S = i => T.st[i];
+    // Same-conference rules: never in a play-in or a first-round game (HARD); never in a second-round game between two teams that were placed directly (PURE);
+    // a second-round game where one team came through a play-in may be a conference matchup
+    const HARD = 1e6, PURE = 1e4;
     const regCost = (i, reg) => S(i).reg[T.regIx[reg]];
     const cityRank = (i, city) => S(i).city[T.cityIx[city]];
     const L = new Array(17), K = new Array(17), Mx = new Array(17), N = new Array(17), O = new Array(17), P = new Array(17);
@@ -1541,11 +1576,13 @@ const Tourney = (() => {
       let bc = null, br = Infinity; ST.cities.forEach(c => { const rk = (used[c] || 0) < 2 ? cityRank(Mx[r], c) : 99; if (rk < br) { br = rk; bc = c; } });
       K[r] = bc;
     }
-    const lm = M.p.locMode || 'both', lw = M.p.locW != null ? M.p.locW : w;
-    const D = (i, r) => lm === 'city' ? cityRank(i, K[r]) : lm === 'region' ? 2 * regCost(i, L[r]) : lw * cityRank(i, K[r]) + (1 - lw) * 2 * regCost(i, L[r]);
+    // city vs region weight: p.locW for the 1-8 seeds (the 5-8 seeds placed here), p.locW2 for the 9-16 seeds
+    const lm = M.p.locMode || 'both', lw1 = M.p.locW != null ? M.p.locW : w, lw2 = M.p.locW2 != null ? M.p.locW2 : lw1;
+    const Dw = lw => (i, r) => lm === 'city' ? cityRank(i, K[r]) : lm === 'region' ? 2 * regCost(i, L[r]) : lw * cityRank(i, K[r]) + (1 - lw) * 2 * regCost(i, L[r]);
+    const D8 = Dw(lw1), D = Dw(lw2);
     [[29, 1], [25, 5], [21, 9], [17, 13]].forEach(([t0, r0]) => {
       const ts = [Tn(t0), Tn(t0 + 1), Tn(t0 + 2), Tn(t0 + 3)], rows = [r0, r0 + 1, r0 + 2, r0 + 3];
-      const out = place(ts, rows, (i, r) => D(i, r) + (conf(i) === conf(Mx[r]) ? 100 : 0));
+      const out = place(ts, rows, (i, r) => D8(i, r) + (conf(i) === conf(Mx[r]) ? PURE : 0));
       out.forEach((x, j) => (N[r0 + j] = x));
     });
     // 9-13 seed lines with at-large play-ins (X1:Z20)
@@ -1556,20 +1593,20 @@ const Tourney = (() => {
     const units = pool.filter(i => { const k = pil.indexOf(i); return k < 0 || k % 2 === 0; });
     const ld = [0, 2, 4, 6, 8, 10].map(k => pil[k]), ev = [1, 3, 5, 7, 9, 11].map(k => pil[k]);
     let bp = null, bpt = Infinity;
-    for (const p of PERM6) { let t = 0; for (let i = 0; i < 6; i++) t += 1000 * (conf(ld[i]) === conf(ev[p[i] - 1]) ? 1 : 0) + Math.abs(p[i] - (i + 1)); if (t < bpt) { bpt = t; bp = p; } }
+    for (const p of PERM6) { let t = 0; for (let i = 0; i < 6; i++) t += HARD * (conf(ld[i]) === conf(ev[p[i] - 1]) ? 1 : 0) + Math.abs(p[i] - (i + 1)); if (t < bpt) { bpt = t; bp = p; } }
     const X = [], Y = [], Z = [];
     for (const st of [1, 5, 9, 13, 17]) {
       const g = Math.min(st, 13), lu = units.slice(st - 1, st + 3);
       const tm = [...lu, ...lu.filter(u => ld.includes(u)).map(u => ev[bp[ld.indexOf(u)] - 1])];
       const n = tm.length, dr = tm.map(t => !pil.includes(t));
       const cm = [0, 1, 2, 3].map(j => conf(st > 13 ? N[g + j] : Mx[g + j])), cn = [0, 1, 2, 3].map(j => conf(st > 13 ? Mx[g + j] : N[g + j]));
-      const cc = (t, j) => { const i = tm[t], cf = conf(i); return D(i, g + j) + (dr[t] ? 1000 * ((cf === cm[j]) || (cf === cn[j]) ? 1 : 0) : 1000 * (cf === cn[j]) + 100 * (cf === cm[j])); };
+      const cc = (t, j) => { const i = tm[t], cf = conf(i); return D(i, g + j) + (cf === cn[j] ? HARD : 0) + (cf === cm[j] ? (dr[t] ? PURE : 5) : 0); };
       const asg = new Array(n); let best = null, bt = Infinity, bidx = Infinity;
       const dCnt = [0, 0, 0, 0], pCnt = [0, 0, 0, 0];
       const rec = (t, cost, idx) => {
         if (t === n) {
           for (let j = 0; j < 4; j++) if (!((dCnt[j] === 1 && pCnt[j] === 0) || (dCnt[j] === 0 && pCnt[j] === 2))) return;
-          let c = cost; for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) if (!dr[a] && !dr[b] && asg[a] === asg[b] && conf(tm[a]) === conf(tm[b])) c += 10000;
+          let c = cost; for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) if (!dr[a] && !dr[b] && asg[a] === asg[b] && conf(tm[a]) === conf(tm[b])) c += HARD;
           if (c < bt || (c === bt && idx < bidx)) { bt = c; bidx = idx; best = asg.slice(); }
           return;
         }
@@ -1596,7 +1633,7 @@ const Tourney = (() => {
     {
       const asg = new Array(8), cnt = [0, 0, 0, 0]; let best = null, bt = Infinity, bidx = Infinity;
       const rec = (t, cost, idx) => { if (t === 8) { if (cost < bt || (cost === bt && idx < bidx)) { bt = cost; bidx = idx; best = asg.slice(); } return; }
-        for (let j = 0; j < 4; j++) { if (cnt[j] >= 2) continue; asg[t] = j; cnt[j]++; rec(t + 1, cost + D(t16[t], 1 + j), idx + j * 4 ** t); cnt[j]--; } };
+        for (let j = 0; j < 4; j++) { if (cnt[j] >= 2) continue; asg[t] = j; cnt[j]++; const pc = (conf(t16[t]) === conf(Mx[1 + j]) ? HARD : 0) + asg.slice(0, t).reduce((c, q, u) => c + (q === j && conf(t16[u]) === conf(t16[t]) ? HARD : 0), 0); rec(t + 1, cost + D(t16[t], 1 + j) + pc, idx + j * 4 ** t); cnt[j]--; } };
       rec(0, 0, 0);
       var R16 = [0, 1, 2, 3].flatMap(j => t16.filter((_, t) => best[t] === j));
     }
@@ -1606,14 +1643,14 @@ const Tourney = (() => {
     {
       const asg = new Array(6), dC = [0, 0, 0, 0], pC = [0, 0, 0, 0]; let best = null, bt = Infinity, bidx = Infinity;
       const rec = (t, cost, idx) => { if (t === 6) { for (let j = 0; j < 4; j++) if (!((dC[j] === 1 && pC[j] === 0) || (dC[j] === 0 && pC[j] === 2))) return; if (cost < bt || (cost === bt && idx < bidx)) { bt = cost; bidx = idx; best = asg.slice(); } return; }
-        for (let j = 0; j < 4; j++) { if (dr15[t] ? (dC[j] || pC[j]) : (dC[j] || pC[j] >= 2)) continue; asg[t] = j; dr15[t] ? dC[j]++ : pC[j]++; rec(t + 1, cost + D(t15[t], 5 + j), idx + j * 4 ** t); dr15[t] ? dC[j]-- : pC[j]--; } };
+        for (let j = 0; j < 4; j++) { if (dr15[t] ? (dC[j] || pC[j]) : (dC[j] || pC[j] >= 2)) continue; asg[t] = j; dr15[t] ? dC[j]++ : pC[j]++; const c15 = conf(t15[t]), pc = (c15 === conf(Mx[5 + j]) ? HARD : 0) + (dr15[t] ? (c15 === conf(N[5 + j]) ? PURE : 0) + (O[5 + j] != null && O[5 + j].pi == null && c15 === conf(O[5 + j]) ? PURE : 0) : asg.slice(0, t).reduce((c, q, u) => c + (q === j && !dr15[u] && conf(t15[u]) === c15 ? HARD : 0), 0)); rec(t + 1, cost + D(t15[t], 5 + j) + pc, idx + j * 4 ** t); dr15[t] ? dC[j]-- : pC[j]--; } };
       rec(0, 0, 0);
       const pb = Math.min(...best.slice(2));
       for (let j = 0; j < 4; j++) { const d = t15.filter((_, t) => best[t] === j && dr15[t]); P[5 + j] = d.length ? d[0] : { pi: j === pb ? 10 : 11 }; }
       var R15 = [0, 1, 2, 3].flatMap(j => t15.slice(2).filter((_, t) => best[t + 2] === j));
     }
     // 14 seeds (P9:P12): last 4 autos in T1:T62
-    { const out = place(lastauto, [9, 10, 11, 12], (i, r) => D(i, r)); out.forEach((x, j) => (P[9 + j] = x)); }
+    { const out = place(lastauto, [9, 10, 11, 12], (i, r) => D(i, r) + (conf(i) === conf(Mx[r]) ? HARD : 0) + (conf(i) === conf(N[r]) ? PURE : 0) + (O[r] != null && O[r].pi == null && conf(i) === conf(O[r]) ? PURE : 0)); out.forEach((x, j) => (P[9 + j] = x)); }
     const Rs = [...R16, ...R15];
     return { F, L, K, M: Mx, N, O, P, Q, R: Rs, X, Y, Z };
   }
@@ -1888,14 +1925,14 @@ const BKUI = (() => {
     p.talt = DATA.teams.map(t => /^(air force|colorado|colorado st|colorado state|northern colorado|denver|wyoming|utah|utah st|utah state|byu|utah valley|weber st|weber state|southern utah|new mexico|montana st|montana state|idaho st|idaho state|nevada|northern arizona)$/i.test(t.name) ? 1 : 0); p.ptsK = num('s-ptsk', 5, 1, 100); p.sdFactor = num('s-sd', 1.4, 0.3, 4);
     p.homeWin = num('s-hw', 0.7, 0, 3); p.roadWin = num('s-rw', 1.3, 0, 3); p.neutWin = num('s-nw', 1, 0, 3);
     const r1 = num('s-r1', 0.27, 0, 1), r2 = num('s-r2', 0.46, 0, 1), r3 = num('s-r3', 0.27, 0, 1), rs = r1 + r2 + r3 || 1; p.rpiW = [r1 / rs, r2 / rs, r3 / rs];
-    p.locMode = $('s-loc').value; p.locW = num('s-locw', 0.5, 0, 1);
+    p.locMode = $('s-loc').value; p.locW = num('s-locw', 0.5, 0, 1); p.locW2 = num('s-locw2', p.locW, 0, 1);
     p.totModel = $('s-totm').value; p.totK = num('s-totk', 4, 0, 30); p.totShrink = num('s-totsh', 0.5, 0, 1); p.totReg = num('s-totreg', 0.9, 0.5, 1.2); p.otShare = $('s-ot').value === 'off' ? 0 : 0.135;
     p.hfaLo = num('s-hlo', 2.5, 0, 6); p.hfaHi = Math.max(p.hfaLo, num('s-hhi', 3, 0, 6)); p.recency = $('s-rec').value === 'on' ? num('s-recx', 0.2, 0, 0.9) : 0; p.luck = num('s-luck', 0.5, 0, 1); p.effW = num('s-effw', 0, 0, 1); p.injTaper = num('s-injtaper', 0, 0, 20); p.rampA = num('s-rampa', 75, 0, 100) / 100; p.rampB = num('s-rampb', 90, 0, 100) / 100; p.stretchA = num('s-stretch', 0.1, 0, 1); p.stretchT = num('s-stretcht', 6, 0, 40); p.luckTot = num('s-luckt', 0.5, 0, 1); p.driftH = $('s-drift').value === 'off' ? 0 : num('s-drifth', 21, 3, 120); p.t0 = num('s-t0', 68, 55, 80); p.paceSpread = $('s-pace').value === 'on';
     return p;
   }
   const vigNow = () => { const x = parseFloat($('s-vig').value); return isNaN(x) || x <= 0 ? DATA.params.vig : x; };
   const gqiW = () => { const x = parseFloat($('s-gqi').value); return isNaN(x) ? 0.65 : Math.min(1, Math.max(0, x)); };
-  const MODEL_SET = ['s-slm', 's-fadek', 's-prek', 's-effw', 's-capsl', 's-ncw', 's-cupw', 's-alt', 's-rest', 's-injm', 's-drift', 's-tzpts', 's-h2h', 's-h2hr0', 's-h2hr1', 's-h2hrn', 's-rpiflip', 's-injtaper', 's-rampa', 's-rampb', 's-stretch', 's-stretcht', 'fade', 'hfa', 'automode', 'w-sor', 'w-mar', 'w-rpi', 'w-pow', 's-cap', 's-ptsk', 's-sd', 's-hw', 's-rw', 's-nw', 's-r1', 's-r2', 's-r3', 's-loc', 's-locw', 's-totm', 's-totk', 's-totsh', 's-totreg', 's-ot', 's-t0', 's-pace', 's-hlo', 's-hhi', 's-rec', 's-recx', 's-luck', 's-luckt', 's-drift', 's-drifth', 's-xpon', 's-xpsr', 's-xpjr', 's-xpso', 's-xpfr'];
+  const MODEL_SET = ['s-slm', 's-fadek', 's-prek', 's-effw', 's-capsl', 's-ncw', 's-cupw', 's-alt', 's-rest', 's-injm', 's-drift', 's-tzpts', 's-h2h', 's-h2hr0', 's-h2hr1', 's-h2hrn', 's-rpiflip', 's-injtaper', 's-rampa', 's-rampb', 's-stretch', 's-stretcht', 'fade', 'hfa', 'automode', 'w-sor', 'w-mar', 'w-rpi', 'w-pow', 's-cap', 's-ptsk', 's-sd', 's-hw', 's-rw', 's-nw', 's-r1', 's-r2', 's-r3', 's-loc', 's-locw', 's-locw2', 's-totm', 's-totk', 's-totsh', 's-totreg', 's-ot', 's-t0', 's-pace', 's-hlo', 's-hhi', 's-rec', 's-recx', 's-luck', 's-luckt', 's-drift', 's-drifth', 's-xpon', 's-xpsr', 's-xpjr', 's-xpso', 's-xpfr'];
   const settingsKey = () => JSON.stringify([MODEL_SET.map(id => $(id).value), INJ]);
   const gameTimes = () => G.map((g, j) => { const v = gameDate.get(j); if (!v) return null; const x = Date.parse(v.t || v.d + 'T12:00:00'); return isFinite(x) ? x : null; });
   // Every game played so far (before Nov 24, 2026) between conference mates is a non-conference game; the first Kansas–West Virginia and Houston–Kansas meetings too
@@ -4253,9 +4290,10 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
   </div>`;
 
   // ---------- settings ----------
-  const SET_IDS = ['s-stretch', 's-stretcht', 's-warloss', 's-fadek', 's-prek', 's-effw', 's-capsl', 's-ncw', 's-cupw', 's-alt', 's-rest', 's-injm', 's-drift', 's-tzpts', 's-rpiflip', 's-h2hr0', 's-h2hr1', 's-h2hrn', 's-slm', 's-h2h', 'nsims', 'fade', 'hfa', 'automode', 'w-sor', 'w-mar', 'w-rpi', 'w-pow', 's-cap', 's-ptsk', 's-sd', 's-vig', 's-hw', 's-rw', 's-nw', 's-r1', 's-r2', 's-r3', 's-loc', 's-locw', 's-gqi', 's-theme', 's-totm', 's-totk', 's-totsh', 's-totreg', 's-ot', 's-t0', 's-pace', 's-hlo', 's-hhi', 's-rec', 's-recx', 's-luck', 's-luckt', 's-drift', 's-drifth', 's-xpon', 's-xpsr', 's-xpjr', 's-xpso', 's-xpfr'], SET_DEF = {};
+  const SET_IDS = ['s-stretch', 's-stretcht', 's-warloss', 's-fadek', 's-prek', 's-effw', 's-capsl', 's-ncw', 's-cupw', 's-alt', 's-rest', 's-injm', 's-drift', 's-tzpts', 's-rpiflip', 's-h2hr0', 's-h2hr1', 's-h2hrn', 's-slm', 's-h2h', 'nsims', 'fade', 'hfa', 'automode', 'w-sor', 'w-mar', 'w-rpi', 'w-pow', 's-cap', 's-ptsk', 's-sd', 's-vig', 's-hw', 's-rw', 's-nw', 's-r1', 's-r2', 's-r3', 's-loc', 's-locw', 's-locw2', 's-gqi', 's-theme', 's-totm', 's-totk', 's-totsh', 's-totreg', 's-ot', 's-t0', 's-pace', 's-hlo', 's-hhi', 's-rec', 's-recx', 's-luck', 's-luckt', 's-drift', 's-drifth', 's-xpon', 's-xpsr', 's-xpjr', 's-xpso', 's-xpfr'], SET_DEF = {};
   SET_IDS.forEach(id => (SET_DEF[id] = $(id).value));
-  try { const s = JSON.parse(localStorage.getItem('cbb26_settings') || '{}'); SET_IDS.forEach(id => { if (s[id] != null) $(id).value = s[id]; }); } catch (e) {}
+  try { const s = JSON.parse(localStorage.getItem('cbb26_settings') || '{}'); SET_IDS.forEach(id => { if (s[id] != null) $(id).value = s[id]; }); if (s['s-locw2'] == null && s['s-locw'] != null) $('s-locw2').value = s['s-locw']; } catch (e) {}
+  ['s-locw', 's-locw2'].forEach(id => { const el = $(id); if (el) el.dispatchEvent(new Event('input')); });
   const saveSettings = () => { const s = {}; SET_IDS.forEach(id => (s[id] = $(id).value)); try { localStorage.setItem('cbb26_settings', JSON.stringify(s)); } catch (e) {} };
   SET_IDS.forEach(id => $(id).addEventListener('change', saveSettings));
   const applyTheme = () => { const v = $('s-theme').value; if (v === 'light' || v === 'dark') document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme; };
