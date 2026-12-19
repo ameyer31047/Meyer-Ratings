@@ -4442,6 +4442,7 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
 
   // ---------- boot ----------
   try { localStorage.removeItem('cbb26_forced'); } catch (e) {}
+  try { if (playedOverrideB()) LS.set('cbb26_inj', INJ); } catch (e) { console.warn('playedOverrideB', e); } /* settings.json re-applies manual entries on hosted loads, so re-check who has played before the first ratings pass */
   deterministic(); show(); markStale(); renderAll();
   let booted = false;
   setTimeout(() => { saveRatingSnapshot(); autoUpdate(); }, 300);
@@ -6304,9 +6305,9 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
     for (const e of meta) { const G2 = PB.g[e.id]; if (!G2 || !before(e)) continue; for (const tid in G2) { const i = tidIdx.get(tid); if (i == null) continue; const k = seen.get(tid) || 0; seen.set(tid, k + 1); const w = Math.pow(dec, (ng.get(tid) || 1) - 1 - k);
         const m = pl.get(i) || pl.set(i, { gp: 0, sp: [0, 0, 0, 0, 0], p: new Map(), rz: new Map(), rzN: [0, 0] }).get(i); m.gp++; const ss = PB.s[e.id] && PB.s[e.id][tid]; if (ss) ss.forEach((v, q) => (m.sp[q] += v));
         const rz = PB.rz && PB.rz[e.id] && PB.rz[e.id][tid]; if (rz) for (const key in rz) { const c = m.rz.get(key) || m.rz.set(key, [0, 0]).get(key); c[0] += rz[key][0]; c[1] += rz[key][1]; m.rzN[0] += rz[key][0]; m.rzN[1] += rz[key][1]; }
-        const gt = new Array(19).fill(0); for (const a in G2[tid]) G2[tid][a].forEach((v, q) => (gt[q] += v || 0)); { const oi = tidIdx.get(e.h.id === tid ? e.v.id : e.h.id); if (oi != null) { dgN.set(oi, (dgN.get(oi) || 0) + 1); for (const a in G2[tid]) { const v = G2[tid][a]; if (v[2] || v[13]) dpl.push([oi, a, v[2] || 0]); } } } m.tt = m.tt || new Array(19).fill(0); m.ttw = m.ttw || new Array(19).fill(0); gt.forEach((v, q) => { m.tt[q] += v; m.ttw[q] += w * v; });
+        const gt = new Array(19).fill(0); for (const a in G2[tid]) G2[tid][a].forEach((v, q) => (gt[q] += v || 0)); { const oi = tidIdx.get(e.h.id === tid ? e.v.id : e.h.id); if (oi != null) { dgN.set(oi, (dgN.get(oi) || 0) + 1); for (const a in G2[tid]) { const v = G2[tid][a]; if (v[2] || v[13]) dpl.push([oi, a, v[2] || 0]); } } } m.gn = Math.max(m.gn || 0, k + 1); m.tt = m.tt || new Array(19).fill(0); m.ttw = m.ttw || new Array(19).fill(0); gt.forEach((v, q) => { m.tt[q] += v; m.ttw[q] += w * v; });
         for (const a in G2[tid]) { const x = m.p.get(a) || m.p.set(a, { a, nm: (PB.n[a] || [''])[0], gp: 0, t: new Array(19).fill(0), tw: new Array(19).fill(0), tt: new Array(19).fill(0), pw: new Array(19).fill(0), ptw: new Array(19).fill(0), last: 0 }).get(a); const wp = Math.pow(dec, (ng.get(tid + '|' + a) || 1) - 1 - x.gp); x.gp++; x.last = Math.max(x.last, k + 1);
-          G2[tid][a].forEach((v, q) => { x.t[q] += v; x.tw[q] += w * v; x.tt[q] += gt[q]; x.pw[q] += wp * v; x.ptw[q] += wp * gt[q]; }); } } }
+          G2[tid][a].forEach((v, q) => { x.t[q] += v; x.tw[q] += w * v; x.tt[q] += gt[q]; x.pw[q] += wp * v; x.ptw[q] += wp * gt[q]; }); { const u = G2[tid][a], mg = Math.abs((+e.hs || 0) - (+e.vs || 0)); if (!(mg >= 17) && ((gt[12] && u[12] / gt[12] >= 0.15) || (gt[13] && u[13] / gt[13] >= 0.15) || (gt[8] && u[8] / gt[8] >= 0.5))) x.cl = (x.cl || 0) + 1; } } } }
     // game script, baselined on each team's own games: league slope of pass rate and backup-QB share on the final margin, plus each team's average margin and backup share so far
     const gs = new Map(), pts_ = [], bqs = [];
     for (let j = 0; j < g.n; j++) { const e = meta[j], b = BOX[e.id]; if (!b || isNaN(g.vs[j]) || !before(e)) continue; for (const [i, o, tid, my, op] of [[g.h[j], g.v[j], e.h.id, g.hs[j], g.vs[j]], [g.v[j], g.h[j], e.v.id, g.vs[j], g.hs[j]]]) { if (i < 0 || o < 0) continue; const bx = b[tid]; if (!bx || !(bx[2] + bx[4] > 0)) continue;
@@ -6382,13 +6383,21 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
       // get the return ramp (PRM.rampA / rampB) when the absence was 2+ games
       const inNote = (nm, note) => { const k = playerKey(nm), t = playerKey(note); if (k.length >= 5 && t.includes(k)) return true; const ln = playerKey(String(nm).trim().split(/\s+/).filter(w => !/^(jr|sr|ii|iii|iv)\.?$/i.test(w)).pop()), ws = String(note || '').toLowerCase().replace(/[^a-z' -]/g, ' ').split(/\s+/).map(w => w.replace(/[^a-z]/g, '')); return ln.length >= 4 && lastCount.get(ln) === 1 && ws.includes(ln); };
       const ended = INJ.filter(x => x.team === team && x.to && x.to < d && x.pts > 0 && x.why !== 'bench'), tid = String(MODEL.teams[i].espn), dec_ = opt.dec != null ? opt.dec : PRM.touchDecay != null ? +PRM.touchDecay : 0.75, tgd = [], tge = [];
-      if (ended.length) for (const e2 of meta) { const G2 = PB.g[e2.id]; if (G2 && G2[tid] && (!opt.cut || dayOf(e2.date) < opt.cut)) { tgd.push(dayOf(e2.date)); tge.push(e2.id); } }
+      for (const e2 of meta) { const G2 = PB.g[e2.id]; if (G2 && G2[tid] && (!opt.cut || dayOf(e2.date) < opt.cut)) { tgd.push(dayOf(e2.date)); tge.push(e2.id); } }
       const tgw = tgd.map((_, k) => Math.pow(dec_, tgd.length - 1 - k)), tgW = tgw.reduce((a, b) => a + b, 0), RRp = [PRM.rampA != null ? PRM.rampA / 100 : 1, PRM.rampB != null ? PRM.rampB / 100 : 1], retC = new Map();
       const retOf = x => { if (retC.has(x.a)) return retC.get(x.a); let r = null; if (ended.length) { const ms = new Set(); let last = null; for (const en of ended) { if (!inNote(x.nm, en.note)) continue; tgd.forEach((dd, q) => { if (dd >= en.from && dd <= en.to) ms.add(q); }); if (!last || en.to > last.to) last = en; }
           if (last) { let nw = 0, k = 0; for (let jj = 0; jj < g.n; jj++) { if (g.h[jj] !== i && g.v[jj] !== i) continue; const dj = dayOf(meta[jj].date); if (dj >= last.from && dj <= last.to) nw++; else if (dj > last.to && dj < d) k++; } nw = Math.max(nw, tgd.filter(dd => dd >= last.from && dd <= last.to).length); k = Math.max(k, tgd.filter(dd => dd > last.to && dd < d).length);
             r = { ms, k, ramp: nw >= 2 && k < 2 ? RRp[k] : 1 }; } }
         retC.set(x.a, r); return r; };
-      const drop = new Set(); if (ended.length) for (const x of (P ? P.p.values() : [])) { const rt = retOf(x); if (rt) rt.ms.forEach(q => drop.add(q)); } if (drop.size >= tgd.length) drop.clear();
+      const drop = new Set(); if (ended.length) for (const x of (P ? P.p.values() : [])) { const rt = retOf(x); if (rt) rt.ms.forEach(q => drop.add(q)); }
+      /* also drop games a regular who plays today sat out (gaps between his appearances, tracked or not): backups' bumped roles in those games don't carry over once he's back */
+      const gtC = new Map(), gtq = q => { if (gtC.has(q)) return gtC.get(q); const G = PB.g[tge[q]][tid], a = new Array(19).fill(0); for (const b in G) G[b].forEach((v, z) => (a[z] += v || 0)); gtC.set(q, a); return a; };
+      for (const x of (P ? P.p.values() : [])) { if (isOut(x.nm) || !x.tt || x.gp < 2) continue; const reg = (x.tt[12] && x.t[12] / x.tt[12] >= 0.15) || (x.tt[13] && x.t[13] / x.tt[13] >= 0.12) || (x.tt[8] && x.t[8] / x.tt[8] >= 0.5); if (!reg) continue;
+        const ap = []; tge.forEach((id, q) => { if (PB.g[id][tid][x.a]) ap.push(q); }); if (ap.length < 2) continue; for (let q = ap[0] + 1; q < ap[ap.length - 1]; q++) if (!ap.includes(q)) drop.add(q); }
+      if (drop.size >= tgd.length) drop.clear();
+      /* regular's played-games numbers with the dropped games taken out: [t, tt, pw, ptw] */
+      const dropR = (x, k) => { let t = x.t[k], tt = x.tt[k], pw = x.pw[k], ptw = x.ptw[k]; const ap = []; tge.forEach((id, q) => { if (PB.g[id][tid][x.a]) ap.push(q); });
+        ap.forEach((q, n) => { if (!drop.has(q)) return; const v = PB.g[tge[q]][tid][x.a][k] || 0, gt = gtq(q)[k], wp = Math.pow(dec_, ap.length - 1 - n); t -= v; tt -= gt; pw -= v * wp; ptw -= gt * wp; }); return [Math.max(0, t), Math.max(0, tt), Math.max(0, pw), Math.max(0, ptw)]; };
       const dropT = (x, k) => { let t = x.t[k], w = x.tw[k]; for (const q of drop) { const v = PB.g[tge[q]][tid][x.a]; if (v) { t -= v[k]; w -= v[k] * tgw[q]; } } return [Math.max(0, t), Math.max(0, w)]; };
       const ply = P ? [...P.p.values()] : [], out_ = ply.filter(x => isOut(x.nm)), blow = Math.max(0, Math.max(0, st.m) - Math.max(12, st.tb.mp + 6));
       const qbs = ply.filter(x => x.t[8] >= 3 * x.gp).sort((a, b) => b.t[8] / b.gp - a.t[8] / a.gp), avQ = qbs.filter(x => !isOut(x.nm)), qbHurt = !!(qbs[0] && isOut(qbs[0].nm)), Z0 = new Array(32).fill(0);
@@ -6408,9 +6417,9 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
       // blowouts: the backup QB takes some snaps (1% of attempts per point of margin past 12, up to 15%)
       // backup QB share: this team's own backup share so far, moved by the league slope for how much bigger (or smaller) a lead than usual is expected
       const bq = qb2 ? Math.max(0, Math.min(0.3, st.tb.bs + TS.script.bqSlope * (Math.max(0, st.m) - st.tb.mp))) : 0;
-      /* [season, recent] share for a player: regulars (8%+ of the team's touches in the games they played, 2+ games) use their share in the games they played, recent-weighted by their own games;
+      /* [season, recent] share for a player: regulars (8%+ of the team's touches in the games they played, 2+ games, and either 60%+ of team games or a real role (15%+ of carries/catches) in a game decided by under 17, so garbage-time-only appearances don't count) use their share in the games they played, recent-weighted by their own games;
          everyone else uses his share of all team games (team-game recency), so occasional players aren't inflated */
-      const tTot = {}, shv = (x, k) => { if (x.tt && x.gp >= 2 && x.tt[k] > 0 && x.t[k] / x.tt[k] >= 0.08) return [x.t[k] / x.tt[k], x.ptw[k] > 0 ? x.pw[k] / x.ptw[k] : x.t[k] / x.tt[k]];
+      const tTot = {}, gN = (P && P.gn) || 0, shv = (x, k) => { if (x.tt && x.gp >= 2 && (x.gp >= 0.6 * gN || (x.cl || 0) >= 1) && x.tt[k] > 0 && x.t[k] / x.tt[k] >= 0.08) { const [t, tt, pw, ptw] = drop.size ? dropR(x, k) : [x.t[k], x.tt[k], x.pw[k], x.ptw[k]]; if (tt > 0) return [t / tt, ptw > 0 ? pw / ptw : t / tt]; }
         const T0 = tTot[k] || (tTot[k] = (() => { let a = 0, b = 0; for (const y of ply) { const z = drop.size ? dropT(y, k) : [y.t[k], y.tw[k]]; a += z[0]; b += z[1]; } return [a || 1, b || 1]; })()), z = drop.size ? dropT(x, k) : [x.t[k], x.tw[k]]; return [z[0] / T0[0], z[1] / T0[1]]; };
       const share = (k, tdK, rzK) => { const av = ply.filter(x => x.t[k] > 0 && !isOut(x.nm) && (k === 12 || !qbs.includes(x))), TW = new Map(av.map(x => [x, shv(x, k)])), S1 = av.reduce((a, x) => a + TW.get(x)[0], 0) || 1, S2 = av.reduce((a, x) => a + TW.get(x)[1], 0) || 1;
         let all_ = av.map(x => { const rt = retOf(x), tw = TW.get(x); return { x, f: ((1 - tbl_) * tw[0] / S1 + tbl_ * tw[1] / S2) * (rt ? rt.ramp : 1) }; });
@@ -6424,8 +6433,8 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
         if (k === 12 && blow > 0) { const pw = 1 - Math.min(0.25, 0.012 * blow); all_.forEach(z => (z.f = Math.pow(z.f, pw))); const sN = all_.reduce((a, z) => a + z.f, 0) || 1; all_.forEach(z => (z.f /= sN)); }
         all_.sort((a, b) => b.f - a.f); const L2 = all_.filter(z => z.f >= 0.02), low = all_.filter(z => z.f < 0.02).reduce((a, z) => a + z.f, 0), u = Math.max(0.04, low), s2 = L2.reduce((a, z) => a + z.f, 0) || 1; L2.forEach(z => (z.f *= (1 - u) / s2));
         // touchdown share: volume, who has been scoring, and red-zone usage (inside the 10) when there's enough of it
-        const T1 = av.reduce((a, x) => a + x.t[tdK], 0), lowTd = T1 ? all_.filter(z => z.f < 0.02).reduce((a, z) => a + z.x.t[tdK], 0) / T1 : 0, ut = Math.max(0.05, Math.min(0.25, 0.5 * u + 0.5 * lowTd)), rzT = P ? P.rzN[rzK] : 0;
-        L2.forEach(z => { if (z.q && qbHurt && z.x === qb) { z.tf = z.f; z.rz = 0; return; } const td_ = T1 >= 3 ? z.x.t[tdK] / T1 : z.f, rzc = P && P.rz.get(playerKey(z.x.nm)), rs = rzT >= 10 && rzc ? rzc[rzK] / rzT : null; z.rz = rzc ? rzc[rzK] : 0; z.tf = rs != null ? 0.3 * z.f + 0.3 * td_ + 0.4 * rs : T1 >= 3 ? 0.5 * z.f + 0.5 * td_ : z.f; });
+        const tdOf = x => drop.size ? dropT(x, tdK)[0] : x.t[tdK], T1 = av.reduce((a, x) => a + tdOf(x), 0), lowTd = T1 ? all_.filter(z => z.f < 0.02).reduce((a, z) => a + tdOf(z.x), 0) / T1 : 0, ut = Math.max(0.05, Math.min(0.25, 0.5 * u + 0.5 * lowTd)), rzT = P ? P.rzN[rzK] : 0;
+        L2.forEach(z => { if (z.q && qbHurt && z.x === qb) { z.tf = z.f; z.rz = 0; return; } const td_ = T1 >= 3 ? tdOf(z.x) / T1 : z.f, rzc = P && P.rz.get(playerKey(z.x.nm)), rs = rzT >= 10 && rzc ? rzc[rzK] / rzT : null; z.rz = rzc ? rzc[rzK] : 0; z.tf = rs != null ? 0.3 * z.f + 0.3 * td_ + 0.4 * rs : T1 >= 3 ? 0.5 * z.f + 0.5 * td_ : z.f; });
         const st2 = L2.reduce((a, z) => a + z.tf, 0) || 1; L2.forEach(z => (z.tf *= (1 - ut) / st2)); return { L: L2, u, ut }; };
       const RS = share(12, 14, 0), RC = share(2, 15, 1), rush = RS.L, rec = RC.L;
       const pass = []; if (qb) pass.push({ id: qb.a, nm: qb.nm, c: st.passA * (1 - bq) * cmpQ, a: st.passA * (1 - bq), y: st.pY * (1 - bq), td: st.ptd * (1 - bq), int: st.passA * (1 - bq) * intR }); if (bq >= 0.02) pass.push({ nm: qb2.nm, c: st.passA * bq * 0.58, a: st.passA * bq, y: st.pY * bq * 0.85, td: st.ptd * bq * 0.8, int: st.passA * bq * 0.032, sub: 1 });
@@ -8427,9 +8436,13 @@ onmessage = e => { if (e.data.rbt) return recBacktest(e.data); if (e.data.sdbt) 
   }
   /* football: a player who shows up in a box score (any stat) inside his out window wasn't out; the entry ends the day before that game, or is dropped if it was the first day */
   function playedOverrideF() { if (!DATA) return false; const td = new Date().toISOString().slice(0, 10), nmT = new Map(MODEL ? MODEL.teams.map(t => [t.name, String(t.espn)]) : []), pd = d => { const t = new Date(d + 'T12:00:00'); t.setDate(t.getDate() - 1); return t.toISOString().slice(0, 10); }; let ch = false; const keep = [];
-    for (const x of INJ) { const tid = nmT.get(x.team); if (!tid || !x.from) { keep.push(x); continue; } const end = x.to || td, nk = playerKey(x.note); let d1 = null;
+    const lnOf = nm => playerKey(String(nm).trim().split(/\s+/).filter(w => !/^(jr|sr|ii|iii|iv)\.?$/i.test(w)).pop() || ''), lcT = new Map();
+    const lc = tid => { if (lcT.has(tid)) return lcT.get(tid); const seen = new Set(), m = new Map(); for (const e of DATA.games) { const g2 = PB.g[e.id] && PB.g[e.id][tid]; if (g2) for (const a in g2) if (!seen.has(a)) { seen.add(a); const ln = lnOf((PB.n[a] || [''])[0]); m.set(ln, (m.get(ln) || 0) + 1); } } lcT.set(tid, m); return m; };
+    /* same name match as the projections: full name in the note, or a last name (4+ letters) that only one player on the team has */
+    const hit = (tid, nm, note) => { const k = playerKey(nm), t = playerKey(note); if (k.length >= 5 && t.includes(k)) return true; const ln = lnOf(nm), ws = String(note || '').toLowerCase().replace(/[^a-z' -]/g, ' ').split(/\s+/).map(w => w.replace(/[^a-z]/g, '')); return ln.length >= 4 && lc(tid).get(ln) === 1 && ws.includes(ln); };
+    for (const x of INJ) { const tid = nmT.get(x.team); if (!tid || !x.from) { keep.push(x); continue; } const end = x.to || td; let d1 = null;
       for (const e of DATA.games) { if (e.h.id !== tid && e.v.id !== tid) continue; const g2 = PB.g[e.id] && PB.g[e.id][tid]; if (!g2) continue; const d = dayOf(e.date); if (d < x.from || d > end || (d1 && d >= d1)) continue;
-        for (const a in g2) { const k = playerKey((PB.n[a] || [''])[0]); if (k.length >= 5 && nk.includes(k) && g2[a].some(v => v > 0)) { d1 = d; break; } } }
+        for (const a in g2) { if (g2[a].some(v => v > 0) && hit(tid, (PB.n[a] || [''])[0], x.note)) { d1 = d; break; } } }
       if (!d1) { keep.push(x); continue; } ch = true; if (d1 > x.from) keep.push(Object.assign({}, x, { to: pd(d1), played: d1 })); }
     if (ch) INJ = keep; return ch; }
   async function pullBox(say) {
@@ -8609,7 +8622,7 @@ onmessage = e => { if (e.data.rbt) return recBacktest(e.data); if (e.data.sdbt) 
   $('fb-mu-swap').addEventListener('click', () => { const a = $('fb-mu-a').value; $('fb-mu-a').value = $('fb-mu-b').value; $('fb-mu-b').value = a; matchup(); });
 
   // ---------- render / mode ----------
-  function rebuild() { buildModel(); SNAP = null; snapBar(); if (MODEL) { muFill(); MODEL.bySlug = new Map(MODEL.teams.map((t, i) => [slug(t.name), i])); MODEL.byC = new Map([...new Set(MODEL.teams.map(t => t.conf))].map(c => [cslug(c), c])); const sel = $('fb-rk-conf'), cur = sel.value; sel.innerHTML = '<option value="">All</option>' + [...new Set(MODEL.teams.filter(t => t.div === DIV).map(t => t.conf))].sort().map(c => `<option${c === cur ? ' selected' : ''}>${esc(c)}</option>`).join(''); } render(); setTimeout(wxRefresh, 1500); setTimeout(() => { try { if (MODEL && Object.keys(PB.g).length) ourRatings(statsRows()); } catch (e) {} }, 3000); }
+  function rebuild() { try { if (DATA && playedOverrideF()) { LS.set('cfb26_inj', INJ); AGG = null; } } catch (e) { console.warn('playedOverrideF', e); } buildModel(); SNAP = null; snapBar(); if (MODEL) { muFill(); MODEL.bySlug = new Map(MODEL.teams.map((t, i) => [slug(t.name), i])); MODEL.byC = new Map([...new Set(MODEL.teams.map(t => t.conf))].map(c => [cslug(c), c])); const sel = $('fb-rk-conf'), cur = sel.value; sel.innerHTML = '<option value="">All</option>' + [...new Set(MODEL.teams.filter(t => t.div === DIV).map(t => t.conf))].sort().map(c => `<option${c === cur ? ' selected' : ''}>${esc(c)}</option>`).join(''); } render(); setTimeout(wxRefresh, 1500); setTimeout(() => { try { if (MODEL && Object.keys(PB.g).length) ourRatings(statsRows()); } catch (e) {} }, 3000); }
   function status() { $('fb-status').textContent = DATA ? `2026 season · ${MODEL ? MODEL.M.g.n.toLocaleString() + ' games · ' + MODEL.teams.filter(t => t.div === 'FBS').length + ' FBS + ' + MODEL.teams.filter(t => t.div === 'FCS').length + ' FCS teams · ' : ''}ESPN data from ${new Date(DATA.at).toLocaleString()}${CLOUD ? ' · ' + CLOUD : ''}` : '2026 season · no ESPN data yet'; document.querySelectorAll('#fb-div a').forEach(a => a.classList.toggle('on', a.dataset.div === DIV)); }
   function render() {
     const v = view(); if (!v) return; status();
