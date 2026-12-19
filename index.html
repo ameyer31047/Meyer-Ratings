@@ -2015,9 +2015,16 @@ const BKUI = (() => {
     return out; }
   // Auto injuries (box scores): every past game a regular (3+ games, 20+ min/g) missed goes straight into the tracker with his value above the bench.
   // Rebuilt on each box-score load: your own entries and pending ones win, rejected ones stay out, and an auto entry you edit becomes yours.
-  function autoInjB() { const before = INJ.filter(z => z.auto).map(z => z.key + z.pts + z.to).join(); INJ = INJ.filter(z => !z.auto);
+  /* a player who actually played inside an out window wasn't out: the entry ends the day before his first game played in it (or is dropped if he played on its first day), so no spread adjustment applies to that game or after */
+  const prevDayS = d => { const t = new Date(d + 'T12:00:00'); t.setDate(t.getDate() - 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
+  function playedOverrideB() { const td = todayStr(); let ch = false; const keep = [];
+    for (const x of INJ) { if (x.auto) { keep.push(x); continue; } const i = teams.findIndex(t => t.name === x.team); if (i < 0 || !x.from) { keep.push(x); continue; } const end = x.to || td; let d1 = null;
+      for (const r of teamPlayers(i)) { if (!bbNameIn(i, r.nm, x.note)) continue; const p = PBX.p[r.a]; for (const d of (p && p.ds) || []) if (d >= x.from && d <= end && d <= td && (!d1 || d < d1)) d1 = d; }
+      if (!d1) { keep.push(x); continue; } ch = true; if (d1 > x.from) keep.push(Object.assign({}, x, { to: prevDayS(d1), played: d1 })); }
+    if (ch) INJ = keep; return ch; }
+  function autoInjB() { let ov = false; try { ov = playedOverrideB(); } catch (e) { console.warn('playedOverrideB', e); } const before = INJ.filter(z => z.auto).map(z => z.key + z.pts + z.to).join(); INJ = INJ.filter(z => !z.auto);
     for (const x of findMissingB(true)) INJ.push({ team: x.team, pts: x.pts, from: x.from, to: x.to, note: x.note.replace(' (check: injury or benched?)', ''), auto: 1, key: x.key });
-    return INJ.filter(z => z.auto).map(z => z.key + z.pts + z.to).join() !== before; }
+    return ov || INJ.filter(z => z.auto).map(z => z.key + z.pts + z.to).join() !== before; }
   function injPanel(fix) {
     const ids = [...Array(n).keys()].sort((a, b) => teams[a].name.localeCompare(teams[b].name)), today = dayStr(Date.now()), mine = INJ.map((x, k) => k).filter(k => fix == null || INJ[k].team === teams[fix].name);
     const rows = mine.map(k => { const x = INJ[k], i = teams.findIndex(t => t.name === x.team); return `<tr><td class="t">${i >= 0 ? tl(i) : esc(x.team)}</td><td class="m">-${x.pts}</td><td class="m">${esc(x.from)}</td><td class="m">${x.to ? esc(x.to) : 'Rest of season'}</td><td class="t">${esc(x.note || '')}${x.auto ? ' <small class="note">auto (box scores)</small>' : ''}</td><td><button type="button" class="ghost sm" data-injed="${k}">Edit</button></td></tr>`; }).join('');
@@ -8418,11 +8425,19 @@ onmessage = e => { if (e.data.rbt) return recBacktest(e.data); if (e.data.sdbt) 
     }
     return out;
   }
+  /* football: a player who shows up in a box score (any stat) inside his out window wasn't out; the entry ends the day before that game, or is dropped if it was the first day */
+  function playedOverrideF() { if (!DATA) return false; const td = new Date().toISOString().slice(0, 10), nmT = new Map(MODEL ? MODEL.teams.map(t => [t.name, String(t.espn)]) : []), pd = d => { const t = new Date(d + 'T12:00:00'); t.setDate(t.getDate() - 1); return t.toISOString().slice(0, 10); }; let ch = false; const keep = [];
+    for (const x of INJ) { const tid = nmT.get(x.team); if (!tid || !x.from) { keep.push(x); continue; } const end = x.to || td, nk = playerKey(x.note); let d1 = null;
+      for (const e of DATA.games) { if (e.h.id !== tid && e.v.id !== tid) continue; const g2 = PB.g[e.id] && PB.g[e.id][tid]; if (!g2) continue; const d = dayOf(e.date); if (d < x.from || d > end || (d1 && d >= d1)) continue;
+        for (const a in g2) { const k = playerKey((PB.n[a] || [''])[0]); if (k.length >= 5 && nk.includes(k) && g2[a].some(v => v > 0)) { d1 = d; break; } } }
+      if (!d1) { keep.push(x); continue; } ch = true; if (d1 > x.from) keep.push(Object.assign({}, x, { to: pd(d1), played: d1 })); }
+    if (ch) INJ = keep; return ch; }
   async function pullBox(say) {
     const ids = new Set(MODEL ? MODEL.teams.map(t => t.espn).filter(Boolean) : []), need = DATA.games.filter(e => e.hs != null && !isNaN(e.hs) && (!BOX[e.id] || !PB.g[e.id]) && (ids.has(e.h.id) || ids.has(e.v.id)));
     let done = 0; const run = async e => { try { const j = await getJ(`${API}/summary?event=${e.id}`), b = parseBox(j); if (b) BOX[e.id] = b; const pp = parsePlayers(j); if (pp) { PB.g[e.id] = pp.p; PB.s[e.id] = pp.s; if (Object.keys(pp.rz).length) PB.rz[e.id] = pp.rz; } } catch (x) {} done++; if (done % 10 === 0) say(`Box scores ${done} of ${need.length}`); };
     for (let q = 0; q < need.length; q += 8) await Promise.all(need.slice(q, q + 8).map(run));
     LS.set(BOXKEY, BOX); LS.set(PBKEY, pbEnc(PB)); effCache = null; if (MODEL) tgCache.delete(MODEL);
+    try { if (playedOverrideF()) LS.set('cfb26_inj', INJ); } catch (e) { console.warn('playedOverrideF', e); }
     if (!POS || Date.now() - POS.at > 6 * 864e5) { try { await pullPos(say); } catch (e) {} }
     if (cfbdKey() && (!EPA || Date.now() - EPA.at > 864e5)) { try { await pullEpa(); } catch (e) {} }
   }
