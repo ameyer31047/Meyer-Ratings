@@ -15,9 +15,22 @@ var LZString=function(){var r=String.fromCharCode,o="ABCDEFGHIJKLMNOPQRSTUVWXYZa
 // Squared-error optimizer (all three sports): walk-forward backtest of the model's margin predictions (each week predicted only from games before it),
 // scored by mean |actual margin - predicted margin|^p (p = error exponent, 2 = squared error). Coordinate search: each setting in turn over its candidate
 // values, keeping the best, two passes. Results are shown next to your current settings; Apply copies the best ones into Settings.
+window.edgeGrid = function (rows, o) { o = o || {}; var SB = o.sb || [[0, 8], [8, 16], [16, 24], [24, 999]], EB = [[0, 2], [2, 4], [4, 6], [6, 999]], ZB = [[0, 0.15], [0.15, 0.3], [0.3, 0.45], [0.45, 99]];
+  /* rows: { hm: home margin, msp: model spread, vsp: Vegas spread, sd: game SD } (spreads from the home side, negative = home favored). The model takes the side it likes vs Vegas. */
+  var mk = function (eb, val) { var C = SB.map(function () { return eb.map(function () { return [0, 0]; }); }), T = eb.map(function () { return [0, 0]; });
+    rows.forEach(function (r) { if (r.vsp == null || isNaN(r.vsp) || isNaN(r.msp)) return; var e = r.vsp - r.msp, cov = r.hm + r.vsp; if (!e || !cov) return; var a = Math.abs(r.vsp), v = val(Math.abs(e), r); if (v == null) return;
+      var si = SB.findIndex(function (b) { return a >= b[0] && a < b[1]; }), ei = eb.findIndex(function (b) { return v >= b[0] && v < b[1]; }); if (si < 0 || ei < 0) return; var w = (e > 0) === (cov > 0) ? 0 : 1; C[si][ei][w]++; T[ei][w]++; });
+    var cell = function (x) { var n = x[0] + x[1]; if (!n) return '<td class="m">–</td>'; var p = x[0] / n; return '<td class="m"' + (n >= 20 && p >= 0.524 ? ' style="font-weight:700"' : '') + (n >= 20 && p < 0.476 ? ' style="opacity:.6"' : '') + '>' + x[0] + '-' + x[1] + '<small> ' + (100 * p).toFixed(0) + '%</small></td>'; };
+    var lab = function (b, u) { return b[1] > 90 ? b[0] + u + '+' : b[0] + '-' + b[1] + u; };
+    return '<div class="tbl" style="max-height:none"><table><thead><tr><th class="t">Vegas spread</th>' + eb.map(function (b) { return '<th>' + lab(b, o.u || '') + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      SB.map(function (b, i) { return '<tr><td class="t">' + lab(b, '') + '</td>' + C[i].map(cell).join('') + '</tr>'; }).join('') + '<tr><td class="t"><b>All</b></td>' + T.map(cell).join('') + '</tr></tbody></table></div>'; };
+  return '<h4>ATS by edge and spread size' + (o.title ? ' · ' + o.title : '') + '</h4><p class="note">Model side vs the Vegas spread, by the size of the disagreement (columns) and the size of the Vegas spread (rows). Bold: 52.4%+ (beats -110) on 20+ picks; faded: under 47.6%.</p>' +
+    '<p class="note"><b>Edge in points</b></p>' + mk(EB, function (e) { o.u = ''; return e; }) +
+    '<p class="note"><b>Edge in game SDs</b> (points of edge / that game\u2019s projected SD; 0.3 SD is about 3.3 points at an SD of 11)</p>' + mk(ZB, function (e, r) { return r.sd > 0 ? e / r.sd : null; }); };
 window.MeyerOpt = (function () {
   var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
   var getP = function () { try { var x = parseFloat(localStorage.getItem('meyer_opt_p')); return x > 0 && x <= 6 ? x : 2; } catch (e) { return 2; } };
+  var getSD = function () { try { return localStorage.getItem('meyer_opt_sd') !== '0'; } catch (e) { return true; } };
   function mount(el, cfg) {
     if (!el) return; var st = { busy: false, stop: false, res: null };
     var fmt = function (v) { return typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : String(v); };
@@ -25,21 +38,22 @@ window.MeyerOpt = (function () {
       var p = getP(), r = st.res, rows = '';
       if (r) rows = '<div class="tbl" style="max-height:none;margin-top:8px"><table><thead><tr><th class="t">Setting</th><th>Yours</th><th>Best</th><th>Score with only this changed</th></tr></thead><tbody>' +
         cfg.params.map(function (x) { var a = r.cur[x.k], b = r.best[x.k], ch = a !== b; return '<tr' + (ch ? ' style="font-weight:600"' : '') + '><td class="t">' + esc(x.l) + '</td><td class="m">' + fmt(a) + '</td><td class="m">' + fmt(b) + '</td><td class="m">' + (ch && r.one[x.k] != null ? r.one[x.k].toFixed(3) + ' (' + (r.one[x.k] - r.s0 > 0 ? '+' : '') + (r.one[x.k] - r.s0).toFixed(3) + ')' : '-') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
-        '<p class="note">' + r.n + ' games predicted walk-forward. Score (mean |miss|<sup>' + r.p + '</sup>): yours <b>' + r.s0.toFixed(3) + '</b>, best <b>' + r.s1.toFixed(3) + '</b> (' + (100 * (r.s1 / r.s0 - 1)).toFixed(1) + '%). ' +
+        '<p class="note">' + r.n + ' games predicted walk-forward. Score (mean |miss' + (r.sd ? ' ÷ game SD' : '') + '|<sup>' + r.p + '</sup>' + (r.sd ? ', in average-SD points' : '') + '): yours <b>' + r.s0.toFixed(3) + '</b>, best <b>' + r.s1.toFixed(3) + '</b> (' + (100 * (r.s1 / r.s0 - 1)).toFixed(1) + '%). ' +
         'Average miss ' + r.mae0.toFixed(2) + ' → ' + r.mae1.toFixed(2) + ' pts, RMSE ' + r.rmse0.toFixed(2) + ' → ' + r.rmse1.toFixed(2) + '. Small gains on a few hundred games can be noise.</p>' +
         (r.changed ? '<button type="button" data-opt="apply">Apply best settings</button>' : '<p class="note">Your settings are already the best of the values tried.</p>');
       el.innerHTML = '<h3>Backtest optimizer (squared error)</h3><p class="note">' + esc(cfg.note) + ' Each setting is tried over a few values (two passes), keeping whichever lowers the average of |actual margin − predicted margin| raised to the error exponent (2 = squared error; higher punishes big misses more, 1 = average miss).</p>' +
-        '<div class="mu-form"><label class="f">Error exponent<input type="number" data-opt="p" min="0.5" max="6" step="0.5" value="' + p + '"></label>' +
+        '<div class="mu-form"><label class="f">Error exponent<input type="number" data-opt="p" min="0.5" max="6" step="0.5" value="' + p + '"></label><label class="chk" title="Divide each miss by that game\u2019s projected SD (then rescale to the average SD), so a 12-point miss in a lopsided, high-variance game counts less than the same miss in a tight one"><input type="checkbox" data-opt="sd"' + (getSD() ? ' checked' : '') + '> Scale misses by game SD</label>' +
         (st.busy ? '<button type="button" class="ghost" data-opt="stop">Stop</button>' : '<button type="button" data-opt="run">Run optimizer</button>') + ' <span class="note" data-opt="msg">' + esc(msg || '') + '</span></div>' + rows;
     }
     async function run() {
       st.busy = true; st.stop = false; st.res = null; draw('Starting…');
-      var p = getP(), memo = new Map(), done = 0, plan = 1 + cfg.params.reduce(function (s, x) { return s + x.c.length; }, 0) * 2;
+      var p = getP(), useSD = getSD(), ref = null, memo = new Map(), done = 0, plan = 1 + cfg.params.reduce(function (s, x) { return s + x.c.length; }, 0) * 2;
       var tick = function () { return new Promise(function (r) { setTimeout(r, 0); }); };
       var say = function (t) { var m = el.querySelector('[data-opt="msg"]'); if (m) m.textContent = t; };
       async function ev(o) { var key = JSON.stringify(o); if (memo.has(key)) return memo.get(key); if (st.stop) throw new Error('stopped');
         var e = await cfg.evaluate(o, tick); done++; say('Testing ' + done + ' of about ' + plan + ' setting combinations…');
-        var s = 0, a = 0, q = 0; e.forEach(function (x) { var z = Math.abs(x); s += Math.pow(z, p); a += z; q += z * z; });
+        if (useSD && ref == null) { var sn = 0, sc = 0; e.forEach(function (x) { if (Array.isArray(x) && x[1] > 0) { sn += x[1]; sc++; } }); ref = sc ? sn / sc : 0; }
+        var s = 0, a = 0, q = 0; e.forEach(function (x) { var er = Array.isArray(x) ? x[0] : x, sd = Array.isArray(x) ? x[1] : 0, z = Math.abs(er), zs = useSD && ref > 0 && sd > 0 ? z * ref / sd : z; s += Math.pow(zs, p); a += z; q += z * z; });
         var r = { s: e.length ? s / e.length : NaN, mae: e.length ? a / e.length : NaN, rmse: e.length ? Math.sqrt(q / e.length) : NaN, n: e.length }; memo.set(key, r); return r; }
       try {
         var cur = {}; cfg.params.forEach(function (x) { cur[x.k] = x.cur(); });
@@ -48,14 +62,14 @@ window.MeyerOpt = (function () {
         for (var pass = 0; pass < 2; pass++) for (var i = 0; i < cfg.params.length; i++) { var x = cfg.params[i];
           for (var j = 0; j < x.c.length; j++) { var c = x.c[j]; if (c === best[x.k]) continue; var o = Object.assign({}, best); o[x.k] = c; var r = await ev(o); if (r.s < rb.s - 1e-9) { best = o; rb = r; } } }
         var one = {}; for (var k in best) if (best[k] !== cur[k]) { var o1 = Object.assign({}, cur); o1[k] = best[k]; one[k] = (await ev(o1)).s; }
-        st.res = { p: p, cur: cur, best: best, one: one, s0: r0.s, s1: rb.s, mae0: r0.mae, mae1: rb.mae, rmse0: r0.rmse, rmse1: rb.rmse, n: r0.n, changed: Object.keys(best).some(function (k) { return best[k] !== cur[k]; }) };
+        st.res = { p: p, sd: useSD && ref > 0, cur: cur, best: best, one: one, s0: r0.s, s1: rb.s, mae0: r0.mae, mae1: rb.mae, rmse0: r0.rmse, rmse1: rb.rmse, n: r0.n, changed: Object.keys(best).some(function (k) { return best[k] !== cur[k]; }) };
         st.busy = false; draw('Done: ' + done + ' combinations tested.');
       } catch (e) { st.busy = false; draw(e.message === 'stopped' ? 'Stopped.' : 'Optimizer failed: ' + e.message); }
     }
     el.addEventListener('click', function (e) { var b = e.target.closest('[data-opt]'); if (!b) return; var a = b.getAttribute('data-opt');
       if (a === 'run' && !st.busy) run(); if (a === 'stop') st.stop = true;
       if (a === 'apply' && st.res) { var ch = {}; for (var k in st.res.best) if (st.res.best[k] !== st.res.cur[k]) ch[k] = st.res.best[k]; cfg.apply(ch); st.res = null; draw('Applied. Re-run to check.'); } });
-    el.addEventListener('change', function (e) { if (e.target.getAttribute('data-opt') === 'p') { var v = parseFloat(e.target.value); if (v > 0 && v <= 6) try { localStorage.setItem('meyer_opt_p', String(v)); } catch (x) {} } });
+    el.addEventListener('change', function (e) { if (e.target.getAttribute('data-opt') === 'sd') { try { localStorage.setItem('meyer_opt_sd', e.target.checked ? '1' : '0'); } catch (x) {} return; } if (e.target.getAttribute('data-opt') === 'p') { var v = parseFloat(e.target.value); if (v > 0 && v <= 6) try { localStorage.setItem('meyer_opt_p', String(v)); } catch (x) {} } });
     draw();
   }
   return { mount: mount };
@@ -3177,7 +3191,7 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
   const pregame = new Map(); // game index -> model line saved before tip {msp, mtot, mph, at}
   try { (JSON.parse(localStorage.getItem('cbb26_pre') || '[]')).forEach(([k, v]) => pregame.set(+k, v)); } catch (e) {}
   const savePre = () => { try { localStorage.setItem('cbb26_pre', JSON.stringify([...pregame.entries()])); } catch (e) {} };
-  const capturePre = q => { if (!det || isNaN(det.S.sp[q])) return; pregame.set(q, { msp: +det.S.sp[q].toFixed(3), mtot: +det.S.tot[q].toFixed(2), mph: +det.S.ph[q].toFixed(4), at: Date.now() }); };
+  const capturePre = q => { if (!det || isNaN(det.S.sp[q])) return; pregame.set(q, { msp: +det.S.sp[q].toFixed(3), mtot: +det.S.tot[q].toFixed(2), mph: +det.S.ph[q].toFixed(4), msd: det.S.sd ? +(+det.S.sd[q]).toFixed(2) : null, at: Date.now() }); };
   try { (JSON.parse(localStorage.getItem('cbb26_vegas') || '[]')).forEach(([k, v]) => vegas.set(+k, v)); } catch (e) {}
   const saveVegas = () => { try { localStorage.setItem('cbb26_vegas', JSON.stringify([...vegas.entries()])); } catch (e) {} };
   // Team logos (ESPN image links), filled from ESPN scoreboard loads and ESPN's team list
@@ -3657,7 +3671,7 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
       ['luck', 's-luck', 'Shooting luck adjustment', [0, 0.25, 0.5, 0.75, 1]], ['stretchA', 's-stretch', 'Early-season spread stretch', [0, 0.05, 0.1, 0.15, 0.2]], ['stretchT', 's-stretcht', 'Stretch fades over (games)', [3, 6, 10, 15]], ['recency', 's-recx', 'Recency weight (0 = off)', [0, 0.1, 0.2, 0.3, 0.4]], ['effW', 's-effw', 'Efficiency weight (per 100 possessions)', [0, 0.25, 0.5, 0.75, 1]]];
     const cfg = { note: 'Basketball: each week of this season is predicted using only the games before it (your preseason ratings, injuries and settings otherwise as they are).',
       params: PR.map(([k, id, l, c]) => ({ k, l, c, cur: () => P0()[k] })),
-      async evaluate(over, tick) { const errs = []; await wf(over, tick, (g, q, M, S) => errs.push((+g[4] - +g[2]) + S.sp[q])); return errs; },
+      async evaluate(over, tick) { const errs = []; await wf(over, tick, (g, q, M, S) => errs.push([(+g[4] - +g[2]) + S.sp[q], S.sd ? S.sd[q] : 0])); return errs; },
       apply(ch) { for (const [k, id] of PR) { if (!(k in ch)) continue; const v = ch[k]; if (k === 'recency') { $('s-rec').value = v > 0 ? 'on' : 'off'; $('s-rec').dispatchEvent(new Event('change', { bubbles: true })); if (!(v > 0)) continue; } $(id).value = v; $(id).dispatchEvent(new Event('input', { bubbles: true })); $(id).dispatchEvent(new Event('change', { bubbles: true })); } } };
     window.MeyerOpt.mount(el, cfg);
     { const x = $('s-effw'), lab = () => { const b = $('s-effw-v'); if (b && x) b.textContent = Math.round(+x.value * 100) + '%'; }; if (x) { x.addEventListener('input', lab); x.addEventListener('change', lab); setTimeout(lab, 0); setTimeout(lab, 3000); } }
@@ -4189,7 +4203,7 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
     ] };
   function reportView() {
     const g = det.M.g, rows = [];
-    for (const [j, pre] of pregame) { if (isNaN(g.vs[j]) || isNaN(g.hs[j]) || g.v[j] < 0 || g.h[j] < 0) continue; const vg = vegas.get(j) || {}, d = (gameDate.get(j) || {}).d || ''; rows.push({ j, d, hm: g.hs[j] - g.vs[j], tot: g.vs[j] + g.hs[j], msp: pre.msp, mtot: pre.mtot, mph: pre.mph, vsp: vg.vsp ?? null, vtot: vg.vtot ?? null, mlH: vg.mlH ?? null, mlA: vg.mlA ?? null }); }
+    for (const [j, pre] of pregame) { if (isNaN(g.vs[j]) || isNaN(g.hs[j]) || g.v[j] < 0 || g.h[j] < 0) continue; const vg = vegas.get(j) || {}, d = (gameDate.get(j) || {}).d || ''; rows.push({ j, d, sd: pre.msd || (det.S.sd ? det.S.sd[j] : null), hm: g.hs[j] - g.vs[j], tot: g.vs[j] + g.hs[j], msp: pre.msp, mtot: pre.mtot, mph: pre.mph, vsp: vg.vsp ?? null, vtot: vg.vtot ?? null, mlH: vg.mlH ?? null, mlA: vg.mlA ?? null }); }
     const imp = ml => ml == null || isNaN(+ml) ? null : +ml < 0 ? -ml / (-ml + 100) : 100 / (+ml + 100);
     const vegP = r => { const a = imp(r.mlH), b = imp(r.mlA); return a != null && b != null ? a / (a + b) : null; };
     const avg = (xs, f) => xs.length ? xs.reduce((s, x) => s + f(x), 0) / xs.length : NaN;
@@ -4209,7 +4223,7 @@ onmessage = e => { const { data } = e.data, games = data.games, times = data.tim
     const live = rows.length ? `<div class="tbl"><table><thead>${head}</thead><tbody>${block(rows, 'Season')}${months.map(m => block(rows.filter(r => r.d.startsWith(m)), new Date(m + '-15T12:00:00').toLocaleDateString([], { month: 'long', year: 'numeric' }))).join('')}</tbody></table></div>`
       : '<p class="note">No graded games yet. The model’s line is saved for each game before tip when you load from ESPN; once those games are final they show up here.</p>';
     const bt = BACKTEST.rows.map(r => `<tr>${r.map((x, k) => `<td class="${k ? 'm' : 't'}">${x}</td>`).join('')}</tr>`).join('');
-    $('rep-body').innerHTML = `<div class="panel"><h3>This season: model vs Vegas</h3><p class="note">Graded from the model line saved before each tip (so later rating changes don't rewrite history) against the ESPN sportsbook line and the final score. Spread and total miss are average absolute errors in points. ATS takes the side the model likes against the Vegas spread; O/U takes the model's lean against the Vegas total. Brier scores the win % (lower is better; 0.25 is a coin flip). Break-even ATS at -110 is 52.4%.</p>${live}</div>
+    $('rep-body').innerHTML = `<div class="panel"><h3>This season: model vs Vegas</h3><p class="note">Graded from the model line saved before each tip (so later rating changes don't rewrite history) against the ESPN sportsbook line and the final score. Spread and total miss are average absolute errors in points. ATS takes the side the model likes against the Vegas spread; O/U takes the model's lean against the Vegas total. Brier scores the win % (lower is better; 0.25 is a coin flip). Break-even ATS at -110 is 52.4%.</p>${live}${rows.length ? window.edgeGrid(rows) : ''}</div>
       <div class="panel"><h3>Backtest: 2025-26 season</h3><p class="note">${BACKTEST.note}</p><div class="tbl"><table><thead><tr>${BACKTEST.head.map((h, k) => `<th class="${k ? '' : 't'}">${h}</th>`).join('')}</tr></thead><tbody>${bt}</tbody></table></div></div>`;
   }
 
@@ -5777,7 +5791,7 @@ if (typeof module !== 'undefined') module.exports = TourneyBB;
         const G0 = BD.games, ds = G0.filter(dn).map(g => String(g[5] || '').slice(0, 10)).filter(Boolean).sort(), errs = []; if (ds.length < 50) return errs;
         for (let cp = add(ds[0], 7); cp <= ds[ds.length - 1]; cp = add(cp, 7)) { const end = add(cp, 7), dOf = g => String(g[5] || '').slice(0, 10);
           const games = G0.map(g => dOf(g) >= cp ? [g[0], g[1], null, g[3], null, g[5], g[6]] : g), M = EngineBB.prepare(Object.assign({}, BD, { games, params: P })), S = EngineBB.build(M);
-          G0.forEach((g, q) => { const d = dOf(g); if (d < cp || d >= end || !dn(g) || M.g.v[q] < 0 || M.g.h[q] < 0 || isNaN(S.sp[q])) return; errs.push((+g[4] - +g[2]) + S.sp[q]); }); await tick(); }
+          G0.forEach((g, q) => { const d = dOf(g); if (d < cp || d >= end || !dn(g) || M.g.v[q] < 0 || M.g.h[q] < 0 || isNaN(S.sp[q])) return; errs.push([(+g[4] - +g[2]) + S.sp[q], S.sd ? S.sd[q] : 0]); }); await tick(); }
         return errs; },
       apply(ch) { for (const k in ch) { if (k === 'recX') { BD.params.recency = ch.recX > 0; if (ch.recX > 0) BD.params.recX = ch.recX; } else BD.params[k] = ch[k]; } saveParams(); rebuild(); settings(); } }); })();
   $('bb-set-out').addEventListener('click', e => {
@@ -5851,6 +5865,12 @@ const EngineCFB = (() => {
     const games = data.games, rows = games.map(x => [x.neu ? 1 : 0, x.v, x.vs, x.h, x.hs, x.ot ? 1 : 0]);
     const M = E.prepare({ teams: data.teams, games: rows, params: data.params, times: games.map(x => x.t) });
     games.forEach((x, j) => { M.g.conf[j] = x.conf ? 1 : 0; });
+    /* overtime, regulated: an OT game counts in the points fit as its regulation score (tied) plus the AVERAGE overtime points for the winner and loser,
+       so a 4-OT shootout doesn't inflate either offense. Averages from this season's OT games with line scores, pulled toward 9 (winner) / 5 (loser) with 10 games' weight */
+    { let n = 0, sw = 0, sl = 0; games.forEach(x => { if (x.ot && x.reg && x.hs != null && x.vs != null && x.reg[0] === x.reg[1]) { n++; sw += Math.max(x.hs - x.reg[0], x.vs - x.reg[1]); sl += Math.min(x.hs - x.reg[0], x.vs - x.reg[1]); } });
+      const W = (sw + 10 * 9) / (n + 10), L_ = (sl + 10 * 5) / (n + 10); M.otPts = { w: W, l: L_, n, tot: W + L_ };
+      M.g.otH = new Float64Array(games.length); M.g.otV = new Float64Array(games.length);
+      games.forEach((x, j) => { if (!(x.ot && x.reg && x.hs != null && x.vs != null && x.reg[0] === x.reg[1])) return; const hw = x.hs > x.vs; M.g.otH[j] = x.reg[0] + (hw ? W : L_) - x.hs; M.g.otV[j] = x.reg[1] + (hw ? L_ : W) - x.vs; }); }
     M.g.week = Int16Array.from(games, x => x.week || 0); M.g.post = Uint8Array.from(games, x => x.post ? 1 : 0); M.g.po = Uint8Array.from(games, x => x.po ? 1 : 0); M.g.ccg = Uint8Array.from(games, x => x.ccg ? 1 : 0);
     M.fbs = Uint8Array.from(data.teams, t => t.div === 'FBS' ? 1 : 0);
     return M;
@@ -5880,7 +5900,7 @@ const EngineCFB = (() => {
     const hcap = p.hfaCap != null ? p.hfaCap : 4, hfaOf = dev ? i => Math.max(0, Math.min(hcap, F.leagueHfa + dev[i])) : () => Math.max(0, Math.min(hcap, F.leagueHfa)); // team home field capped (default 4 points)
     // injury split on totals: injS = points added back to each side's score in short-handed games before the points fit; injT[j] / injPT[i] = change to the projected total
     const injS = X.injS || null, injT = X.injT || null, injPT = X.injPostT || null;
-    const P = E.points(injS ? Object.assign({}, M, { g: Object.assign({}, g, { vs: Float64Array.from(g.vs, (x, j) => x + (injS.v[j] || 0)), hs: Float64Array.from(g.hs, (x, j) => x + (injS.h[j] || 0)) }) }) : M, hfaOf), T_ = X.tempo || null, useT = !!(T_ && p.totModel !== 'points');
+    const oH = g.otH, oV = g.otV, P = E.points(injS || oH ? Object.assign({}, M, { g: Object.assign({}, g, { vs: Float64Array.from(g.vs, (x, j) => x + (injS ? injS.v[j] || 0 : 0) + (oV ? oV[j] || 0 : 0)), hs: Float64Array.from(g.hs, (x, j) => x + (injS ? injS.h[j] || 0 : 0) + (oH ? oH[j] || 0 : 0)) }) }) : M, hfaOf), T_ = X.tempo || null, useT = !!(T_ && p.totModel !== 'points');
     // Totals: tempo model (each side's points = adjusted points per play x expected plays) when both teams have box scores, else opponent-adjusted points
     // plays: each side's neutral-game pace (offense and the opponent's defense averaged), moved by the expected margin m (team's view): mb x m + mg x E|final margin| (margin ~ normal(m, sd))
     const eAbs = mu => { const s_ = p.sd || 14.5, z = mu / s_; return s_ * Math.sqrt(2 / Math.PI) * Math.exp(-z * z / 2) + mu * (1 - 2 * normCdf(-z)); };
@@ -5891,8 +5911,10 @@ const EngineCFB = (() => {
     const sd0 = tot => p.sd * Math.pow(Math.max(tot, 20) / L0, p.sdTotExp != null ? p.sdTotExp : 0.5);
     // keep the total consistent with the spread: the underdog's implied points (total/2 - |spread|/2) taper smoothly toward 0 below 12 instead of going under 0 (big FBS vs FCS mismatches)
     const DK = p.dogFloor != null ? p.dogFloor : 12, fitTot = (s_, t_) => { const a = Math.abs(s_), d0 = (t_ - a) / 2; return d0 >= DK || !(DK > 0) ? t_ : a + 2 * DK * Math.exp((d0 - DK) / DK); };
+    /* expected overtime points on the total: chance regulation ends tied (margin density at 0 x 2.2 for football's clustering at 3/7) x average OT points per OT game (about +0.8 at a pick'em, ~0 by 14+) */
+    const OTP = (M.otPts && M.otPts.tot) || 14, otTot = (s_, d_) => d_ > 0 && isFinite(s_) ? Math.min(0.12, 2.2 * Math.exp(-s_ * s_ / (2 * d_ * d_)) / (Math.sqrt(2 * Math.PI) * d_)) * OTP : 0;
     const sp = new Float64Array(g.n).fill(NaN), tot = new Float64Array(g.n).fill(NaN), sd = new Float64Array(g.n).fill(NaN), ph = new Float64Array(g.n).fill(NaN);
-    for (let j = 0; j < g.n; j++) { const v = g.v[j], h = g.h[j]; if (v < 0 || h < 0) continue; sp[j] = -(live[h] - live[v] + (g.neu[j] ? 0 : hfaOf(h)) + (trav ? trav[j] || 0 : 0) - (inj ? inj[j] || 0 : 0)); tot[j] = fitTot(sp[j], Math.max(20, totOf(h, v, -sp[j]) + (injT ? injT[j] || 0 : 0))); sd[j] = sd0(tot[j]); }
+    for (let j = 0; j < g.n; j++) { const v = g.v[j], h = g.h[j]; if (v < 0 || h < 0) continue; sp[j] = -(live[h] - live[v] + (g.neu[j] ? 0 : hfaOf(h)) + (trav ? trav[j] || 0 : 0) - (inj ? inj[j] || 0 : 0)); tot[j] = fitTot(sp[j], Math.max(20, totOf(h, v, -sp[j]) + (injT ? injT[j] || 0 : 0))); sd[j] = sd0(tot[j]); tot[j] += otTot(sp[j], sd[j]); }
     // Team volatility: each team's own game-to-game miss vs the model (in SD units), shrunk toward 1 with volK prior games; a game's SD scales by the two teams' average
     const vol = new Float64Array(n).fill(1);
     if (p.volAdj) { const s2 = new Float64Array(n), c = new Float64Array(n), K = p.volK != null ? p.volK : 6;
@@ -5905,7 +5927,7 @@ const EngineCFB = (() => {
     // day = 'YYYY-MM-DD' of a postseason game: the injuries active that day (X.injDay); without it, those active on the CFP first-round weekend
     // simulated postseason travel: z = the site's time zone (campus games use the home team's), same 0.5 pt per zone (max 3 zones) as scheduled games
     const tzE = (h, v, neu, z) => { const TZ = X.tz, zp = X.tzp || 0; if (!TZ || !zp) return 0; const zz = z != null ? z : neu ? null : TZ[h]; if (zz == null) return 0; const d = i => TZ[i] == null ? 0 : Math.min(3, Math.abs(TZ[i] - zz)) * zp; return d(v) - d(h); };
-    const lineFor = (h, v, neu, day, z) => { const D = day && X.injDay ? X.injDay[day] : null, IP = D ? D.p : injP, IT = D ? D.t : injPT, s = -(live[h] - live[v] + (neu ? 0 : hfaOf(h)) + tzE(h, v, neu, z) - (IP ? (IP[h] || 0) - (IP[v] || 0) : 0)), t_ = fitTot(s, Math.max(20, totOf(h, v, -s) + (IT ? (IT[h] || 0) + (IT[v] || 0) : 0))), d = sdOf(t_, h, v) * spF(s); return { sp: s, tot: t_, sd: d, ph: 1 - normCdf(s / d) }; };
+    const lineFor = (h, v, neu, day, z) => { const D = day && X.injDay ? X.injDay[day] : null, IP = D ? D.p : injP, IT = D ? D.t : injPT, s = -(live[h] - live[v] + (neu ? 0 : hfaOf(h)) + tzE(h, v, neu, z) - (IP ? (IP[h] || 0) - (IP[v] || 0) : 0)), t_ = fitTot(s, Math.max(20, totOf(h, v, -s) + (IT ? (IT[h] || 0) + (IT[v] || 0) : 0))), d = sdOf(t_, h, v) * spF(s); return { sp: s, tot: t_ + otTot(s, d), sd: d, ph: 1 - normCdf(s / d) }; };
     return { F, fade, maxG, gp, live, ptsR, yrC, shift: 0, hfaOf, P, eAbs, totI, adjO, adjD, totOf, sdOf, lineFor, sp, tot, sd, ph, vol, useT };
   }
 
@@ -5927,14 +5949,20 @@ const EngineCFB = (() => {
   function fbScore(x, rand) { if (!(x >= 0)) x = 0; if (x > MXS - 15) return Math.round(x); const w = fbDist(x), u = rand(); let lo = 0, hi = MXS; while (lo < hi) { const m = (lo + hi) >> 1; if (w[m] < u) lo = m + 1; else hi = m; } return lo; }
   /* the score snap adds about sd 3 of spread per team, so the continuous draw gives that much back (keeps the model's margin / total sd) */
   const fbS2 = sd => Math.sqrt(Math.max(1, sd * sd / 2 - FBK.sd * FBK.sd * 0.8));
-  const otWin = (rand, ph) => { const pts = rand() < 0.4 ? 3 : rand() < 0.85 ? 7 : 8; return [rand() < ph, pts]; };
+  /* college overtime: each side gets a possession from the 25 (TD ~50%, FG ~28%, tilted by win %); 1st OT kicks the PAT, 2nd OT must go for 2 after a TD,
+     3rd OT on is alternating 2-point tries; repeats while tied. Returns [home points, away points] added to regulation */
+  const otPlay = (rand, ph) => { const t = 0.16 * (ph - 0.5); let h = 0, v = 0;
+    for (let r = 1; r <= 12; r++) { if (r >= 3) { const a = rand() < 0.45 + t ? 2 : 0, b = rand() < 0.45 - t ? 2 : 0; h += a; v += b; if (a !== b) return [h, v]; continue; }
+      const poss = tl => { const u = rand(); return u < 0.5 + tl ? 6 + (r === 1 ? (rand() < 0.95 ? 1 : 0) : (rand() < 0.45 ? 2 : 0)) : u < 0.78 + tl / 2 ? 3 : 0; }, a = poss(t), b = poss(-t); h += a; v += b; if (a !== b) return [h, v]; }
+    return rand() < ph ? [h + 2, v] : [h, v + 2]; };
+  const otWin = (rand, ph) => { const o = otPlay(rand, ph); return [o[0] > o[1], Math.abs(o[0] - o[1]), o]; };
   function simScores(M, S, rand) {
     const { g } = M, va = new Float64Array(g.n), ha = new Float64Array(g.n);
     for (let j = 0; j < g.n; j++) {
       if (played(g, j)) { va[j] = g.vs[j]; ha[j] = g.hs[j]; continue; }
       if (isNaN(S.sp[j])) { va[j] = NaN; ha[j] = NaN; continue; }
       const s2 = fbS2(S.sd[j]); let v = fbScore(Math.max(0, S.tot[j] / 2 + S.sp[j] / 2 + s2 * normInv(rand())), rand), h = fbScore(Math.max(0, S.tot[j] / 2 - S.sp[j] / 2 + s2 * normInv(rand())), rand);
-      if (h === v) { const [hw, pts] = otWin(rand, S.ph[j]); if (hw) h += pts; else v += pts; }
+      if (h === v) { const o = otPlay(rand, S.ph[j]); h += o[0]; v += o[1]; }
       va[j] = v; ha[j] = h;
     }
     return { va, ha };
@@ -6019,7 +6047,7 @@ const EngineCFB = (() => {
   // One neutral or home game drawn from the model line; ties go to overtime
   function play(S, h, v, neu, rand, day, z) {
     const L = S.lineFor(h, v, neu, day, z), s2 = fbS2(L.sd); let vs = fbScore(Math.max(0, L.tot / 2 + L.sp / 2 + s2 * normInv(rand())), rand), hs = fbScore(Math.max(0, L.tot / 2 - L.sp / 2 + s2 * normInv(rand())), rand);
-    if (hs === vs) { const [hw, pts] = otWin(rand, L.ph); if (hw) hs += pts; else vs += pts; }
+    if (hs === vs) { const o = otPlay(rand, L.ph); hs += o[0]; vs += o[1]; }
     return { v, h, vs, hs, neu: neu ? 1 : 0, w: hs > vs ? h : v, p: L.ph, day: day || null };
   }
   // conference standings with each conference's tiebreakers, for a set of results (va / ha = away / home scores, NaN = not played); used by the sims and the standings pages
@@ -6250,6 +6278,7 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
     // Vegas line (ESPN's odds provider): home spread (negative = home favored) and total
     const odds = oddsFrom((c.odds || [])[0], ((hc.team || {}).abbreviation || '').toUpperCase(), ((vc.team || {}).abbreviation || '').toUpperCase());
     return { id: String(e.id), date: e.date || c.date, week: (e.week || {}).number || 0, post: post ? 1 : 0, neu: c.neutralSite ? 1 : 0, conf: c.conferenceCompetition ? 1 : 0, state: st.state || '', detail: st.shortDetail || '', ot: /OT/.test(st.shortDetail || st.detail || '') ? 1 : 0,
+      reg: done && (hc.linescores || []).length > 4 && (vc.linescores || []).length > 4 ? [[0, 1, 2, 3].reduce((a, k) => a + (num(hc.linescores[k]) || 0), 0), [0, 1, 2, 3].reduce((a, k) => a + (num(vc.linescores[k]) || 0), 0)] : null,
       qs: done && (hc.linescores || []).length === 4 && (vc.linescores || []).length === 4 ? [0, 1, 2, 3].map(k => (num(hc.linescores[k]) || 0) + (num(vc.linescores[k]) || 0)) : null,
       h: tm(hc), v: tm(vc), hs: done ? num(hc.score) : null, vs: done ? num(vc.score) : null, sit: st.state === 'in' && c.situation ? (si => ({ dd: si.downDistanceText || si.shortDownDistanceText || '', pt: si.possessionText || '', pos: si.possession != null ? String(si.possession && si.possession.id || si.possession) : '', down: +si.down || 0, dist: +si.distance || 0, rz: si.isRedZone ? 1 : 0, hto: si.homeTimeouts != null ? +si.homeTimeouts : null, ato: si.awayTimeouts != null ? +si.awayTimeouts : null }))(c.situation) : null, lhs: st.state === 'in' ? num(hc.score) : null, lvs: st.state === 'in' ? num(vc.score) : null, per: (c.status || e.status || {}).period || 0, clock: (c.status || e.status || {}).displayClock || '', net, venue: ven.fullName || '', indoor: ven.indoor ? 1 : 0, city: [addr.city, addr.state].filter(Boolean).join(', '), note: ((c.notes || [])[0] || {}).headline || '', odds };
   }
@@ -6307,15 +6336,17 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
     const lp = L[2] ? L[3] / L[2] : 7, lr = L[4] ? L[5] / L[4] : 4.5, shrink = (x, k, base) => x ? (x[k][0] + 3 * 30 * base) / (x[k][1] + 3 * 30 * base) : 1;
     const eff = i => { const x = adj.get(i); return { oP: shrink(x, 'oP', lp), oR: shrink(x, 'oR', lr), dP: shrink(x, 'dP', lp), dR: shrink(x, 'dR', lr) }; };
     // players: season totals, recent-weighted totals, and red-zone (inside the 10) carries and targets
+    /* usage in blowouts (final margin 17+ / 24+) counts 70% / 35%: rotations there (starters resting, or a back fed late) don't carry into a normal game */
+    const cwM = new Map(), cwOf = e => cwM.has(e.id) ? cwM.get(e.id) : 1; { const g_ = MODEL.M.g; meta.forEach((e, j) => { const a = g_.hs[j], b = g_.vs[j], mg = isNaN(a) || isNaN(b) ? 0 : Math.abs(a - b); cwM.set(e.id, mg >= 24 ? 0.35 : mg >= 17 ? 0.7 : 1); }); }
     const pl = new Map(), tidIdx = new Map(MODEL.teams.map((t, i) => [t.espn, i])), ng = new Map(), seen = new Map(), dpl = [], dgN = new Map();
     for (const e of meta) { const G2 = PB.g[e.id]; if (G2 && before(e)) for (const tid in G2) { ng.set(tid, (ng.get(tid) || 0) + 1); for (const a in G2[tid]) ng.set(tid + '|' + a, (ng.get(tid + '|' + a) || 0) + 1); } }
     /* per player, also: team totals in the games he played (tt), and recent weights by HIS games played (a game counts dec^(his games since)), so a return from a 4-game absence is tapered over his own last games, not one game */
-    for (const e of meta) { const G2 = PB.g[e.id]; if (!G2 || !before(e)) continue; for (const tid in G2) { const i = tidIdx.get(tid); if (i == null) continue; const k = seen.get(tid) || 0; seen.set(tid, k + 1); const w = Math.pow(dec, (ng.get(tid) || 1) - 1 - k);
+    for (const e of meta) { const G2 = PB.g[e.id]; if (!G2 || !before(e)) continue; for (const tid in G2) { const i = tidIdx.get(tid); if (i == null) continue; const k = seen.get(tid) || 0; seen.set(tid, k + 1); const cw = cwOf(e), w = Math.pow(dec, (ng.get(tid) || 1) - 1 - k) * cw;
         const m = pl.get(i) || pl.set(i, { gp: 0, sp: [0, 0, 0, 0, 0], p: new Map(), rz: new Map(), rzN: [0, 0] }).get(i); m.gp++; const ss = PB.s[e.id] && PB.s[e.id][tid]; if (ss) ss.forEach((v, q) => (m.sp[q] += v));
         const rz = PB.rz && PB.rz[e.id] && PB.rz[e.id][tid]; if (rz) for (const key in rz) { const c = m.rz.get(key) || m.rz.set(key, [0, 0]).get(key); c[0] += rz[key][0]; c[1] += rz[key][1]; m.rzN[0] += rz[key][0]; m.rzN[1] += rz[key][1]; }
         const gt = new Array(20).fill(0); for (const a in G2[tid]) G2[tid][a].forEach((v, q) => (gt[q] += v || 0)); { const oi = tidIdx.get(e.h.id === tid ? e.v.id : e.h.id); if (oi != null) { dgN.set(oi, (dgN.get(oi) || 0) + 1); for (const a in G2[tid]) { const v = G2[tid][a]; if (v[2] || v[13]) dpl.push([oi, a, v[2] || 0]); } } } m.gn = Math.max(m.gn || 0, k + 1); m.tt = m.tt || new Array(20).fill(0); m.ttw = m.ttw || new Array(20).fill(0); gt.forEach((v, q) => { m.tt[q] += v; m.ttw[q] += w * v; });
-        for (const a in G2[tid]) { const x = m.p.get(a) || m.p.set(a, { a, nm: (PB.n[a] || [''])[0], gp: 0, t: new Array(20).fill(0), tw: new Array(20).fill(0), tt: new Array(20).fill(0), pw: new Array(20).fill(0), ptw: new Array(20).fill(0), last: 0 }).get(a); const wp = Math.pow(dec, (ng.get(tid + '|' + a) || 1) - 1 - x.gp); x.gp++; x.last = Math.max(x.last, k + 1);
-          G2[tid][a].forEach((v, q) => { x.t[q] += v; x.tw[q] += w * v; x.tt[q] += gt[q]; x.pw[q] += wp * v; x.ptw[q] += wp * gt[q]; }); { const u = G2[tid][a], mg = Math.abs((+e.hs || 0) - (+e.vs || 0)); if (!(mg >= 17) && ((gt[12] && u[12] / gt[12] >= 0.15) || (gt[13] && u[13] / gt[13] >= 0.15) || (gt[8] && u[8] / gt[8] >= 0.5))) x.cl = (x.cl || 0) + 1; } } } }
+        for (const a in G2[tid]) { const x = m.p.get(a) || m.p.set(a, { a, nm: (PB.n[a] || [''])[0], gp: 0, t: new Array(20).fill(0), tw: new Array(20).fill(0), tt: new Array(20).fill(0), tc: new Array(20).fill(0), ttc: new Array(20).fill(0), pw: new Array(20).fill(0), ptw: new Array(20).fill(0), last: 0 }).get(a); const wp = Math.pow(dec, (ng.get(tid + '|' + a) || 1) - 1 - x.gp); x.gp++; x.last = Math.max(x.last, k + 1);
+          G2[tid][a].forEach((v, q) => { x.t[q] += v; x.tw[q] += w * v; x.tt[q] += gt[q]; x.tc[q] += cw * v; x.ttc[q] += cw * gt[q]; x.pw[q] += wp * cw * v; x.ptw[q] += wp * cw * gt[q]; }); { const u = G2[tid][a], mg = Math.abs((+e.hs || 0) - (+e.vs || 0)); if (!(mg >= 17) && ((gt[12] && u[12] / gt[12] >= 0.15) || (gt[13] && u[13] / gt[13] >= 0.15) || (gt[8] && u[8] / gt[8] >= 0.5))) x.cl = (x.cl || 0) + 1; } } } }
     // game script, baselined on each team's own games: league slope of pass rate and backup-QB share on the final margin, plus each team's average margin and backup share so far
     const gs = new Map(), pts_ = [], bqs = [];
     for (let j = 0; j < g.n; j++) { const e = meta[j], b = BOX[e.id]; if (!b || isNaN(g.vs[j]) || !before(e)) continue; for (const [i, o, tid, my, op] of [[g.h[j], g.v[j], e.h.id, g.hs[j], g.vs[j]], [g.v[j], g.h[j], e.v.id, g.vs[j], g.hs[j]]]) { if (i < 0 || o < 0) continue; const bx = b[tid]; if (!bx || !(bx[2] + bx[4] > 0)) continue;
@@ -6334,7 +6365,7 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
     const lgPG = { WR: lgD.WR / (lgN || 1), TE: lgD.TE / (lgN || 1), RB: lgD.RB / (lgN || 1) };
     /* factor = yards allowed to the group per game vs league, shrunk with 4 games of league average, held to 0.75-1.30 */
     const defPos = (oi, G) => { const k = G === 'QB' ? 'RB' : G, d = DP.get(oi), n = dgN.get(oi) || 0, lg = lgPG[k]; if (!d || !lg) return 1; return Math.max(0.75, Math.min(1.3, (d[k] + 4 * lg) / ((n + 4) * lg))); };
-    const T_ = { off, def, L, pl, eff, script, LP, defPos }; tsCache.set(ck, T_); return T_;
+    const T_ = { off, def, L, pl, eff, script, LP, defPos, cwOf: id => cwM.has(id) ? cwM.get(id) : 1 }; tsCache.set(ck, T_); return T_;
   }
   // weather at kickoff (Open-Meteo, free and keyless): wind and rain lower passing, field goals and points; skipped for indoor stadiums and games more than 15 days out
   // ---------- weather (Open-Meteo, free and keyless) ----------
@@ -6392,21 +6423,28 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
       const inNote = (nm, note) => { const k = playerKey(nm), t = playerKey(note); if (k.length >= 5 && t.includes(k)) return true; const ln = playerKey(String(nm).trim().split(/\s+/).filter(w => !/^(jr|sr|ii|iii|iv)\.?$/i.test(w)).pop()), ws = String(note || '').toLowerCase().replace(/[^a-z' -]/g, ' ').split(/\s+/).map(w => w.replace(/[^a-z]/g, '')); return ln.length >= 4 && lastCount.get(ln) === 1 && ws.includes(ln); };
       const ended = INJ.filter(x => x.team === team && x.to && x.to < d && x.pts > 0 && x.why !== 'bench'), tid = String(MODEL.teams[i].espn), dec_ = opt.dec != null ? opt.dec : PRM.touchDecay != null ? +PRM.touchDecay : 0.75, tgd = [], tge = [];
       for (const e2 of meta) { const G2 = PB.g[e2.id]; if (G2 && G2[tid] && (!opt.cut || dayOf(e2.date) < opt.cut)) { tgd.push(dayOf(e2.date)); tge.push(e2.id); } }
-      const tgw = tgd.map((_, k) => Math.pow(dec_, tgd.length - 1 - k)), tgW = tgw.reduce((a, b) => a + b, 0), RRp = [PRM.rampA != null ? PRM.rampA / 100 : 1, PRM.rampB != null ? PRM.rampB / 100 : 1], retC = new Map();
+      const tgw = tgd.map((_, k) => Math.pow(dec_, tgd.length - 1 - k) * (TS.cwOf ? TS.cwOf(tge[k]) : 1)), tgW = tgw.reduce((a, b) => a + b, 0), RRp = [PRM.rampA != null ? PRM.rampA / 100 : 1, PRM.rampB != null ? PRM.rampB / 100 : 1], retC = new Map();
       const retOf = x => { if (retC.has(x.a)) return retC.get(x.a); let r = null; if (ended.length) { const ms = new Set(); let last = null; for (const en of ended) { if (!inNote(x.nm, en.note)) continue; tgd.forEach((dd, q) => { if (dd >= en.from && dd <= en.to) ms.add(q); }); if (!last || en.to > last.to) last = en; }
           if (last) { let nw = 0, k = 0; for (let jj = 0; jj < g.n; jj++) { if (g.h[jj] !== i && g.v[jj] !== i) continue; const dj = dayOf(meta[jj].date); if (dj >= last.from && dj <= last.to) nw++; else if (dj > last.to && dj < d) k++; } nw = Math.max(nw, tgd.filter(dd => dd >= last.from && dd <= last.to).length); k = Math.max(k, tgd.filter(dd => dd > last.to && dd < d).length);
             r = { ms, k, ramp: nw >= 2 && k < 2 ? RRp[k] : 1 }; } }
         retC.set(x.a, r); return r; };
       const drop = new Set(); if (ended.length) for (const x of (P ? P.p.values() : [])) { const rt = retOf(x); if (rt) rt.ms.forEach(q => drop.add(q)); }
       /* also drop games a regular who plays today sat out (gaps between his appearances, tracked or not): backups' bumped roles in those games don't carry over once he's back */
+      /* core player = a real starter: 3+ games, a real role (15%+ of carries or catches, half the passes) in at least half his games and 2+ of them decided by under 17,
+         and 20%+ of carries / 12%+ of catches / 50%+ of passes when he plays. Only core players' missed games count as absences (dropped / played-games shares);
+         for backups and fringe guys a game without a carry is just a 0, not an injury */
+      const coreP = x => !!(x.tt && x.gp >= 3 && (x.cl || 0) >= Math.max(2, 0.5 * x.gp) && ((x.tt[12] && x.t[12] / x.tt[12] >= 0.2) || (x.tt[13] && x.t[13] / x.tt[13] >= 0.12) || (x.tt[8] && x.t[8] / x.tt[8] >= 0.5)));
       const gtC = new Map(), gtq = q => { if (gtC.has(q)) return gtC.get(q); const G = PB.g[tge[q]][tid], a = new Array(20).fill(0); for (const b in G) G[b].forEach((v, z) => (a[z] += v || 0)); gtC.set(q, a); return a; };
-      for (const x of (P ? P.p.values() : [])) { if (isOut(x.nm) || !x.tt || x.gp < 2) continue; const reg = (x.tt[12] && x.t[12] / x.tt[12] >= 0.15) || (x.tt[13] && x.t[13] / x.tt[13] >= 0.12) || (x.tt[8] && x.t[8] / x.tt[8] >= 0.5); if (!reg) continue;
-        const ap = []; tge.forEach((id, q) => { if (PB.g[id][tid][x.a]) ap.push(q); }); if (ap.length < 2) continue; for (let q = ap[0] + 1; q < ap[ap.length - 1]; q++) if (!ap.includes(q)) drop.add(q); }
+      /* by position: a starting RB's absence only drops games for the carry shares, a starting receiver's only for catches/targets/yards; a starting QB's for both */
+      const dRu = new Set(drop), dRe = new Set(drop), RUK = new Set([1, 12, 14]), REK = new Set([2, 13, 15, 19]), dS = k => RUK.has(k) ? dRu : REK.has(k) ? dRe : drop;
+      for (const x of (P ? P.p.values() : [])) { if (isOut(x.nm) || !coreP(x)) continue; const qbR = x.tt[8] && x.t[8] / x.tt[8] >= 0.5, ruR = qbR || (x.tt[12] && x.t[12] / x.tt[12] >= 0.2), reR = qbR || (x.tt[13] && x.t[13] / x.tt[13] >= 0.12);
+        const ap = []; tge.forEach((id, q) => { if (PB.g[id][tid][x.a]) ap.push(q); }); if (ap.length < 2) continue; for (let q = ap[0] + 1; q < ap[ap.length - 1]; q++) if (!ap.includes(q)) { if (ruR) dRu.add(q); if (reR) dRe.add(q); } }
+      if (dRu.size >= tgd.length) dRu.clear(); if (dRe.size >= tgd.length) dRe.clear();
       if (drop.size >= tgd.length) drop.clear();
       /* regular's played-games numbers with the dropped games taken out: [t, tt, pw, ptw] */
-      const dropR = (x, k) => { let t = x.t[k], tt = x.tt[k], pw = x.pw[k], ptw = x.ptw[k]; const ap = []; tge.forEach((id, q) => { if (PB.g[id][tid][x.a]) ap.push(q); });
-        ap.forEach((q, n) => { if (!drop.has(q)) return; const v = PB.g[tge[q]][tid][x.a][k] || 0, gt = gtq(q)[k], wp = Math.pow(dec_, ap.length - 1 - n); t -= v; tt -= gt; pw -= v * wp; ptw -= gt * wp; }); return [Math.max(0, t), Math.max(0, tt), Math.max(0, pw), Math.max(0, ptw)]; };
-      const dropT = (x, k) => { let t = x.t[k], w = x.tw[k]; for (const q of drop) { const v = PB.g[tge[q]][tid][x.a]; if (v) { t -= v[k]; w -= v[k] * tgw[q]; } } return [Math.max(0, t), Math.max(0, w)]; };
+      const dropR = (x, k) => { let t = x.tc ? x.tc[k] : x.t[k], tt = x.ttc ? x.ttc[k] : x.tt[k], pw = x.pw[k], ptw = x.ptw[k]; const ap = []; tge.forEach((id, q) => { if (PB.g[id][tid][x.a]) ap.push(q); });
+        ap.forEach((q, n) => { if (!dS(k).has(q)) return; const c = TS.cwOf ? TS.cwOf(tge[q]) : 1, v = (PB.g[tge[q]][tid][x.a][k] || 0) * c, gt = gtq(q)[k] * c, wp = Math.pow(dec_, ap.length - 1 - n); t -= v; tt -= gt; pw -= v * wp; ptw -= gt * wp; }); return [Math.max(0, t), Math.max(0, tt), Math.max(0, pw), Math.max(0, ptw)]; };
+      const dropT = (x, k) => { let t = x.tc ? x.tc[k] : x.t[k], w = x.tw[k]; for (const q of dS(k)) { const v = PB.g[tge[q]][tid][x.a]; if (v) { t -= v[k] * (x.tc && TS.cwOf ? TS.cwOf(tge[q]) : 1); w -= v[k] * tgw[q]; } } return [Math.max(0, t), Math.max(0, w)]; };
       const ply = P ? [...P.p.values()] : [], out_ = ply.filter(x => isOut(x.nm)), blow = Math.max(0, Math.max(0, st.m) - Math.max(12, st.tb.mp + 6));
       const qbs = ply.filter(x => x.t[8] >= 3 * x.gp).sort((a, b) => b.t[8] / b.gp - a.t[8] / a.gp), avQ = qbs.filter(x => !isOut(x.nm)), qbHurt = !!(qbs[0] && isOut(qbs[0].nm)), Z0 = new Array(32).fill(0);
       /* starter out: next man up = a regular passer if there is one, else the top healthy NCAA 27 QB on the depth chart (no box stats needed), else whoever has thrown, else a generic backup */
@@ -6427,12 +6465,18 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
       const bq = qb2 ? Math.max(0, Math.min(0.3, st.tb.bs + TS.script.bqSlope * (Math.max(0, st.m) - st.tb.mp))) : 0;
       /* [season, recent] share for a player: regulars (8%+ of the team's touches in the games they played, 2+ games, and either 60%+ of team games or a real role (15%+ of carries/catches) in a game decided by under 17, so garbage-time-only appearances don't count) use their share in the games they played, recent-weighted by their own games;
          everyone else uses his share of all team games (team-game recency), so occasional players aren't inflated */
-      const tTot = {}, grpM = new Map(), gN = (P && P.gn) || 0, shv = (x, k) => { if (x.tt && x.gp >= 2 && (x.gp >= 0.6 * gN || (x.cl || 0) >= 1) && x.tt[k] > 0 && x.t[k] / x.tt[k] >= 0.08) { const [t, tt, pw, ptw] = drop.size ? dropR(x, k) : [x.t[k], x.tt[k], x.pw[k], x.ptw[k]]; if (tt > 0) { let sS = t / tt, sR = ptw > 0 ? pw / ptw : sS;
+      const tTot = {}, grpM = new Map(), gN = (P && P.gn) || 0, shv0 = (x, k) => { if (coreP(x) && x.tt[k] > 0 && x.t[k] / x.tt[k] >= 0.08) { const [t, tt, pw, ptw] = dS(k).size ? dropR(x, k) : [x.tc ? x.tc[k] : x.t[k], x.ttc ? x.ttc[k] : x.tt[k], x.pw[k], x.ptw[k]]; if (tt > 0) { let sS = t / tt, sR = ptw > 0 ? pw / ptw : sS;
           /* catches/receiving yards/TDs swing game to game, so a receiver's played-games share is pulled toward his group's typical share on this team (3 games' weight) and his recent share toward his season share (6 games' weight) */
-          if (k === 2 || k === 13 || k === 15) { const n = Math.max(1, x.gp - (drop.size ? [...drop].filter(q => PB.g[tge[q]] && PB.g[tge[q]][tid][x.a]).length : 0)), gk = k + '|' + (x.grp || 'WR'), gm = grpM.has(gk) ? grpM.get(gk) : grpM.set(gk, (() => { const v = ply.filter(y => (y.grp || 'WR') === (x.grp || 'WR') && y.tt && y.gp >= 2 && y.tt[k] > 0 && y.t[k] / y.tt[k] >= 0.08).map(y => y.t[k] / y.tt[k]); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; })()).get(gk);
+          if (k === 2 || k === 13 || k === 15) { const n = Math.max(1, x.gp - (dS(k).size ? [...dS(k)].filter(q => PB.g[tge[q]] && PB.g[tge[q]][tid][x.a]).length : 0)), gk = k + '|' + (x.grp || 'WR'), gm = grpM.has(gk) ? grpM.get(gk) : grpM.set(gk, (() => { const v = ply.filter(y => (y.grp || 'WR') === (x.grp || 'WR') && y.tt && y.gp >= 2 && y.tt[k] > 0 && y.t[k] / y.tt[k] >= 0.08).map(y => y.t[k] / y.tt[k]); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; })()).get(gk);
             if (gm != null) sS = (n * sS + 3 * gm) / (n + 3); sR = (n * sR + 6 * sS) / (n + 6); }
           return [sS, sR]; } }
-        const T0 = tTot[k] || (tTot[k] = (() => { let a = 0, b = 0; for (const y of ply) { const z = drop.size ? dropT(y, k) : [y.t[k], y.tw[k]]; a += z[0]; b += z[1]; } return [a || 1, b || 1]; })()), z = drop.size ? dropT(x, k) : [x.t[k], x.tw[k]]; return [z[0] / T0[0], z[1] / T0[1]]; };
+        const T0 = tTot[k] || (tTot[k] = (() => { let a = 0, b = 0; for (const y of ply) { const z = dS(k).size ? dropT(y, k) : [y.tc ? y.tc[k] : y.t[k], y.tw[k]]; a += z[0]; b += z[1]; } return [a || 1, b || 1]; })()), z = dS(k).size ? dropT(x, k) : [x.tc ? x.tc[k] : x.t[k], x.tw[k]], sA = z[0] / T0[0], rA = z[1] / T0[1]; /* backups / fringe players: one busy recent game is mostly noise, so only 35% of a recent swing counts */ return [sA, sA + (rA - sA) * 0.35]; };
+      /* depth-chart moves: if a player's share in each of the team's last 3 competitive games (decided by under 17; games dropped for a starter's absence skipped) sits on the same side of his
+         season share, well away from it (under 80% or over 125% of it), his role has changed: season and recent shares move 60% of the way (40% for receiving) to that 3-game level */
+      const shC = new Map(), shv = (x, k) => { const ck = x.a + '|' + k; if (shC.has(ck)) return shC.get(ck); const b = shv0(x, k); let out = b;
+        if (RUK.has(k) || REK.has(k)) { const L3 = [], ds = dS(k), cr = coreP(x); for (let q = tge.length - 1; q >= 0 && L3.length < 3; q--) { if (ds.has(q) || (TS.cwOf ? TS.cwOf(tge[q]) : 1) < 1) continue; const G = PB.g[tge[q]][tid], v = G[x.a], gt = gtq(q)[k]; if (!gt) continue; if (!v && cr) continue; L3.push((v ? v[k] || 0 : 0) / gt); }
+          if (L3.length === 3 && b[0] > 0) { const m3 = (L3[0] + L3[1] + L3[2]) / 3, lo = L3.every(z => z < 0.8 * b[0]), hi = L3.every(z => z > 1.25 * b[0]) && m3 - b[0] > 0.03; if (lo || hi) { const a = RUK.has(k) ? 0.6 : 0.4; out = [b[0] + a * (m3 - b[0]), b[1] + a * (m3 - b[1])]; } } }
+        shC.set(ck, out); return out; };
       const share = (k, tdK, rzK) => { const av = ply.filter(x => x.t[k] > 0 && !isOut(x.nm) && (k === 12 || !qbs.includes(x))), TW = new Map(av.map(x => [x, shv(x, k)])), S1 = av.reduce((a, x) => a + TW.get(x)[0], 0) || 1, S2 = av.reduce((a, x) => a + TW.get(x)[1], 0) || 1;
         let all_ = av.map(x => { const rt = retOf(x), tw = TW.get(x); return { x, f: ((1 - tbl_) * tw[0] / S1 + tbl_ * tw[1] / S2) * (rt ? rt.ramp : 1) }; });
         /* carries by role: QBs keep their own share (a replacement QB gets 75% of the starter's), and carries of injured backs/receivers go to the healthy non-QBs, weighted toward the next man up (share^1.5) */
@@ -6445,7 +6489,7 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
         if (k === 12 && blow > 0) { const pw = 1 - Math.min(0.25, 0.012 * blow); all_.forEach(z => (z.f = Math.pow(z.f, pw))); const sN = all_.reduce((a, z) => a + z.f, 0) || 1; all_.forEach(z => (z.f /= sN)); }
         all_.sort((a, b) => b.f - a.f); const L2 = all_.filter(z => z.f >= 0.02), low = all_.filter(z => z.f < 0.02).reduce((a, z) => a + z.f, 0), u = Math.max(0.04, low), s2 = L2.reduce((a, z) => a + z.f, 0) || 1; L2.forEach(z => (z.f *= (1 - u) / s2));
         // touchdown share: volume, who has been scoring, and red-zone usage (inside the 10) when there's enough of it
-        const tdOf = x => drop.size ? dropT(x, tdK)[0] : x.t[tdK], T1 = av.reduce((a, x) => a + tdOf(x), 0), lowTd = T1 ? all_.filter(z => z.f < 0.02).reduce((a, z) => a + tdOf(z.x), 0) / T1 : 0, ut = Math.max(0.05, Math.min(0.25, 0.5 * u + 0.5 * lowTd)), rzT = P ? P.rzN[rzK] : 0;
+        const tdOf = x => dS(tdK).size ? dropT(x, tdK)[0] : (x.tc ? x.tc[tdK] : x.t[tdK]), T1 = av.reduce((a, x) => a + tdOf(x), 0), lowTd = T1 ? all_.filter(z => z.f < 0.02).reduce((a, z) => a + tdOf(z.x), 0) / T1 : 0, ut = Math.max(0.05, Math.min(0.25, 0.5 * u + 0.5 * lowTd)), rzT = P ? P.rzN[rzK] : 0;
         L2.forEach(z => { if (z.q && qbHurt && z.x === qb) { z.tf = z.f; z.rz = 0; return; } const td_ = T1 >= 3 ? tdOf(z.x) / T1 : z.f, rzc = P && P.rz.get(playerKey(z.x.nm)), rs = rzT >= 10 && rzc ? rzc[rzK] / rzT : null; z.rz = rzc ? rzc[rzK] : 0; z.tf = rs != null ? 0.3 * z.f + 0.3 * td_ + 0.4 * rs : T1 >= 3 ? 0.5 * z.f + 0.5 * td_ : z.f; });
         const st2 = L2.reduce((a, z) => a + z.tf, 0) || 1; L2.forEach(z => (z.tf *= (1 - ut) / st2)); return { L: L2, u, ut }; };
       const RS = share(12, 14, 0), RC = share(2, 15, 1), rush = RS.L, rec = RC.L;
@@ -7173,7 +7217,7 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
     const games = [], meta = [], hyp = [];
     for (const e of D.games) {
       const v = idOf.has(e.v.id) ? idOf.get(e.v.id) : -1, h = idOf.has(e.h.id) ? idOf.get(e.h.id) : -1; if (v < 0 && h < 0) continue;
-      games.push({ v: v >= 0 ? teams[v].name : 'nonD1:' + (e.v.loc || e.v.disp), h: h >= 0 ? teams[h].name : 'nonD1:' + (e.h.loc || e.h.disp), vs: e.vs == null && HYP[e.id] ? HYP[e.id][0] : e.vs, hs: e.hs == null && HYP[e.id] ? HYP[e.id][1] : e.hs, neu: e.neu, conf: e.conf, ot: e.ot, t: Date.parse(e.date), week: e.week, post: e.post, po: e.post && /playoff|cfp|national championship|quarterfinal|semifinal/i.test(e.note || '') ? 1 : 0, ccg: isCcgEv(e, v >= 0 ? teams[v].conf : null, h >= 0 ? teams[h].conf : null) }); hyp.push(e.vs == null && HYP[e.id] ? 1 : 0);
+      games.push({ v: v >= 0 ? teams[v].name : 'nonD1:' + (e.v.loc || e.v.disp), h: h >= 0 ? teams[h].name : 'nonD1:' + (e.h.loc || e.h.disp), vs: e.vs == null && HYP[e.id] ? HYP[e.id][0] : e.vs, hs: e.hs == null && HYP[e.id] ? HYP[e.id][1] : e.hs, neu: e.neu, conf: e.conf, ot: e.ot, reg: e.reg || null, t: Date.parse(e.date), week: e.week, post: e.post, po: e.post && /playoff|cfp|national championship|quarterfinal|semifinal/i.test(e.note || '') ? 1 : 0, ccg: isCcgEv(e, v >= 0 ? teams[v].conf : null, h >= 0 ? teams[h].conf : null) }); hyp.push(e.vs == null && HYP[e.id] ? 1 : 0);
       meta.push(e);
     }
     return { teams, games, meta, hyp, unmatched, extraFbs };
@@ -7772,7 +7816,7 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
   let SDBT = LS.get('cfb26_sdbt'), sdRun = false, SDSEL = null; // SDSEL: the fit picked in the panel { sd, c, mode }
   function runSdBacktest() {
     if (sdRun || !MODEL) return; sdRun = true; const m = MODEL, g = m.M.g, weeks = [...new Set(m.games.filter((x, j) => !isNaN(g.vs[j]) && !x.post).map(x => x.week))].sort((a, b) => a - b);
-    const ex = m.M.ext || {}, msg = { sdbt: true, teams: m.teams.map(t => ({ name: t.name, conf: t.conf, div: t.div, pre: t.pre, prePts: t.prePts, prePA: t.prePA })), games: m.games, params: Object.assign({}, PRM), dev: m.M.hfaDev || null, ext: { trav: ex.trav, toA: ex.toA, inj: ex.inj, injPost: ex.injPost }, weeks };
+    const ex = m.M.ext || {}, msg = { sdbt: true, teams: m.teams.map(t => ({ name: t.name, conf: t.conf, div: t.div, pre: t.pre, prePts: t.prePts, prePA: t.prePA })), games: m.games, params: Object.assign({}, PRM), dev: m.M.hfaDev || null, ext: { trav: ex.trav, toA: ex.toA, inj: ex.inj, injPost: ex.injPost }, weeks, vsp: MODEL.meta.map((e, j) => vegas(j)) };
     const url = URL.createObjectURL(new Blob([workerSrc()], { type: 'text/javascript' })), w = new Worker(url), el = () => $('fb-sdnote'); if (el()) el().textContent = 'Backtesting win %...';
     w.onmessage = e => { if (e.data.sdProg && el()) el().textContent = `Backtesting win %: week ${e.data.sdProg}`; if (e.data.sdbt) { SDBT = { rows: e.data.sdbt, weeks: weeks.length, sd: PRM.sd, flat: !PRM.volAdj && !PRM.sdTotExp, ran: new Date().toISOString() }; LS.set('cfb26_sdbt', SDBT); w.terminate(); URL.revokeObjectURL(url); sdRun = false; render(); } };
     w.onerror = err => { w.terminate(); sdRun = false; if (el()) el().textContent = 'Backtest failed: ' + (err.message || ''); }; w.postMessage(msg);
@@ -7808,7 +7852,7 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
       <h4>Top fits with SD by spread size <small class="note">(click a row to select it)</small></h4><div class="tbl"><table class="bt"><thead><tr><th class="t">Base SD</th><th>Slope</th><th>Scaling</th><th>Log loss</th><th>Brier</th><th>Favorites: predicted</th><th>Actual</th></tr></thead><tbody>${nl.slice().sort((a, b) => a.ll - b.ll).slice(0, 12).map(x => `<tr data-sdpick="${x.sd},${x.mode},${x.c}" style="cursor:pointer${x === bestNL ? ';outline:2px solid var(--gold)' : ''}" title="Select this fit"><td class="t">${x.sd}</td><td class="m">${x.c > 0 ? '+' : ''}${x.c}</td><td class="m">${x.mode === 'flat' ? 'Flat' : 'Scaled'}</td><td class="m">${x.ll.toFixed(4)}</td><td class="m">${x.br.toFixed(4)}</td><td class="m">${pct(x.pf)}</td><td class="m">${pct(x.wf)}</td></tr>`).join('')}</tbody></table></div>
       <p class="note">Slope: SD x (1 + slope x spread / 14), so slope +0.1 makes a 14-point favorite's SD 10% wider and a 28-point favorite's 20% wider; negative narrows big spreads. Small groups (under ~60 games) swing a lot.</p>
       <h4>All one-SD settings <small class="note">(click a row to select it)</small></h4><div class="tbl"><table class="bt"><thead><tr><th class="t">SD</th><th>Scaling</th><th>Log loss</th><th>Brier</th><th>Favorites: predicted</th><th>Actual</th></tr></thead><tbody>${all.map(x => `<tr data-sdpick="${x.sd},${x.mode},0" style="cursor:pointer${x === best0 ? ';outline:2px solid var(--gold)' : ''}" title="Select this fit"><td class="t">${x.sd}${x.sd === PRM.sd && x.mode === curMode && !cS ? ' <span class="note">(now)</span>' : ''}</td><td class="m">${x.mode === 'flat' ? 'Flat' : 'Scaled'}</td><td class="m">${x.ll.toFixed(4)}</td><td class="m">${x.br.toFixed(4)}</td><td class="m">${pct(x.pf)}</td><td class="m">${pct(x.wf)}</td></tr>`).join('')}</tbody></table></div>
-      <p class="note">If favorites win more often than predicted in the high buckets, the SD is too big (win % too cautious); less often, too small. With a few hundred games each bucket has wide error (about ±5 points at 100 games), so judge by log loss and the overall pattern.</p><button type="button" class="ghost" id="fb-sdbt">Re-run</button> <span class="note" id="fb-sdnote"></span></div>`;
+      <p class="note">If favorites win more often than predicted in the high buckets, the SD is too big (win % too cautious); less often, too small. With a few hundred games each bucket has wide error (about ±5 points at 100 games), so judge by log loss and the overall pattern.</p>${R.some(r => r[5] != null) ? window.edgeGrid(R.map(r => ({ hm: r[0], msp: r[1], vsp: r[5], sd: r[2] * (SDBT.sd || PRM.sd) })), { sb: [[0, 7], [7, 14], [14, 21], [21, 999]], title: 'walk-forward, weeks 4+' }) : '<p class="note">Re-run to add the ATS grid by edge and spread size (needs this version).</p>'}<button type="button" class="ghost" id="fb-sdbt">Re-run</button> <span class="note" id="fb-sdnote"></span></div>`;
   }
   function tbtPanel() {
     const cur = PRM.injTot || 0, intro = `<p class="note">Walk-forward test of the injury split on totals: for each week from week 4 on, fit on earlier games only and predict each game's combined score. Offense injuries lower the team's points, defense injuries raise the opponent's, Both splits it (so the total barely moves); short-handed past games are added back before the points fit. Each row applies that share of the deduction to points (the spread is the same in every row). "Injury games" are the only games the setting can change. Uses the opponent-adjusted points totals model (the tempo model needs box scores from later weeks). Current setting: ${(TOTW.find(t => t[1] === cur) || [cur * 100 + '%'])[0]}.</p>`;
@@ -7849,7 +7893,7 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
         const TI = tiersFor(B.teams), P = Object.assign({}, PRM, over), dn = x => x.vs != null && x.hs != null && !isNaN(x.vs) && !isNaN(x.hs), errs = [];
         const wks = [...new Set(B.games.filter(x => dn(x) && !x.post && x.week >= 4).map(x => x.week))].sort((a, b) => a - b);
         for (const w of wks) { const games = B.games.map(x => x.post || x.week >= w ? Object.assign({}, x, { vs: null, hs: null }) : x), M = EngineCFB.prepare({ teams: B.teams, games, params: P }); if (TI) M.hfaDev = TI.dev; M.ext = extrasFor(M, B.meta, B.teams);
-          const S = EngineCFB.build(M); B.games.forEach((x, j) => { if (x.week !== w || x.post || !dn(x) || M.g.v[j] < 0 || M.g.h[j] < 0 || isNaN(S.sp[j])) return; errs.push((x.hs - x.vs) + S.sp[j]); }); await tick(); }
+          const S = EngineCFB.build(M); B.games.forEach((x, j) => { if (x.week !== w || x.post || !dn(x) || M.g.v[j] < 0 || M.g.h[j] < 0 || isNaN(S.sp[j])) return; errs.push([(x.hs - x.vs) + S.sp[j], S.sd ? S.sd[j] : 0]); }); await tick(); }
         return errs; },
       apply(ch) { for (const k in ch) PRM[k] = ch[k]; saveP(); AGG = null; rebuild(); } }); })();
 
@@ -7985,7 +8029,7 @@ if (typeof module !== 'undefined') module.exports = EngineCFB;
   function sdBacktest(d) { const { teams, games, params, ext, weeks } = d, out = [], done = j => games[j].vs != null && games[j].hs != null && !isNaN(games[j].vs) && !isNaN(games[j].hs); let step = 0;
     for (const w of weeks) { const gw = games.map(x => x.week < w && !x.post ? x : Object.assign({}, x, { vs: null, hs: null })), M = EngineCFB.prepare({ teams, games: gw, params: Object.assign({}, params, { yardW: 0, totModel: 'points', sdSlope: 0 }) });
       if (d.dev) M.hfaDev = d.dev; if (ext) M.ext = ext; const S = EngineCFB.build(M);
-      for (let j = 0; j < games.length; j++) { const x = games[j]; if (x.week !== w || x.post || !done(j) || isNaN(S.sp[j]) || x.hs === x.vs) continue; out.push([x.hs - x.vs, S.sp[j], S.sd[j] / params.sd, w, M.fbs[M.g.h[j]] && M.fbs[M.g.v[j]] ? 1 : 0]); }
+      for (let j = 0; j < games.length; j++) { const x = games[j]; if (x.week !== w || x.post || !done(j) || isNaN(S.sp[j]) || x.hs === x.vs) continue; out.push([x.hs - x.vs, S.sp[j], S.sd[j] / params.sd, w, M.fbs[M.g.h[j]] && M.fbs[M.g.v[j]] ? 1 : 0, d.vsp ? d.vsp[j] : null]); }
       postMessage({ sdProg: ++step + ' of ' + weeks.length }); }
     postMessage({ sdbt: out }); }
   const workerSrc = () => `${$('engine-src').textContent}\n${$('fb-src').textContent}\n${[hbHist, hbTiers, hfaBacktest, sdBacktest, recBacktest].map(f => f.toString()).join('\n')}\nfunction backtest(d) { const { teams, games, params, dev, ext, combos } = d, flat = teams.map(t => Object.assign({}, t, { pre: t.div === 'FBS' ? 0 : params.fcsPre, prePts: 26 + (t.div === 'FBS' ? 0 : params.fcsPre / 2), prePA: 26 - (t.div === 'FBS' ? 0 : params.fcsPre / 2) }));
@@ -8745,7 +8789,7 @@ onmessage = e => { if (e.data.rbt) return recBacktest(e.data); if (e.data.sdbt) 
     try { const ds = [...new Set(todays.map(x => dayOf(x.date)))].map(d => d.replace(/-/g, ''));
       const js = await Promise.all(ds.flatMap(d => [80, 81].map(gp => getJ(`${API}/scoreboard?dates=${d}&groups=${gp}&limit=500`).catch(() => null))));
       for (const j of js) for (const ev of (j && j.events) || []) { const x = parseEvent(ev, (ev.season || {}).type === 3), cur = x && byId.get(x.id); if (!cur) continue;
-        if (x.hs != null && cur.hs == null) { Object.assign(cur, { hs: x.hs, vs: x.vs, ot: x.ot, state: x.state, detail: x.detail, lhs: null, lvs: null }); fin++; continue; }
+        if (x.hs != null && cur.hs == null) { Object.assign(cur, { hs: x.hs, vs: x.vs, ot: x.ot, reg: x.reg || null, state: x.state, detail: x.detail, lhs: null, lvs: null }); fin++; continue; }
         if (x.state !== cur.state || x.lhs !== cur.lhs || x.lvs !== cur.lvs || x.clock !== cur.clock || x.per !== cur.per || JSON.stringify(x.sit) !== JSON.stringify(cur.sit || null)) { Object.assign(cur, { state: x.state, detail: x.detail, lhs: x.lhs, lvs: x.lvs, per: x.per, clock: x.clock, sit: x.sit }); if (x.odds && !cur.odds) cur.odds = x.odds; chg++; } }
       const n = new Set(DATA.games.filter(x => x.state === 'in' && x.lhs != null).map(x => x.id)).size; chip.hidden = false; chip.className = 'livechip' + (n ? ' on' : ''); chip.innerHTML = `${n ? '<b>LIVE</b>' : 'Live scores on'} ${n ? n + ' in progress · ' : ''}updated ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`;
       const need = DATA.games.filter(x => x.state === 'in' && (x.per || 1) <= 2 && !KICK[x.id] && /^\d+$/.test(String(x.id))); if (need.length && await learnKick(need)) chg++;
